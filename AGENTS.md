@@ -15,3 +15,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents
 ### Git flow
 
 Git Flow: `main` for releases, `develop` for integration, work on `feature/*`, `bugfix/*`, `release/*`, `hotfix/*`. Never commit directly to `main` or `develop`. See `docs/agents/git-flow.md`.
+
+### Matt workflow
+
+Development follows Matt Pocock's skills in this order: `/setup-matt-pocock-skills` (once), `/grill-with-docs` per milestone, `/to-spec` then `/to-tickets` (vertical slices with blocking edges), `/implement` or `/implement-spec` with `/tdd`, `/code-review` and `/pr`, then `/retro` after each milestone. See `docs/agents/matt-workflow.md`.
