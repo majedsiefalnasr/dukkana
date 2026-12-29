@@ -15,6 +15,21 @@ pnpm tauri dev
 
 For a native release build use `pnpm tauri build`. On macOS, install both Rust Apple targets and use `pnpm tauri build --target universal-apple-darwin` for a universal build. See [ADR 0004](docs/adr/0004-m0-ci-and-measurement.md) for the M0 checks and build policy.
 
+## Desktop checks
+
+The pull-request workflow runs WebdriverIO against a separate, feature-enabled native executable (Windows WebView2 and macOS WKWebView), not against a browser or the distributed application. It uses the embedded W3C driver directly, without the additional mocking plugin. To reproduce on an interactive desktop:
+
+```sh
+pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.e2e.conf.json
+node scripts/desktop-e2e.mjs src-tauri/target/release/dukkana
+```
+
+Use `dukkana.exe` on Windows. The test build uses an isolated application identifier and refuses to overwrite an existing test preference directory. Do not distribute it: the embedded server listens on loopback when `TAURI_WEBDRIVER_PORT` is set. The regular release excludes the optional driver; CI scans the shipped executable for the driver's environment marker and validates a real `--measure` run, including its release and native architecture labels. Measurements are contract checks, not performance gates.
+
+The suite checks the actual runner language and the webview's native reduced-motion media query; it does not change OS settings or simulate them in JavaScript. To verify both motion settings, enable/disable the native reduced-motion setting on an interactive test desktop and set `DUKKANA_E2E_EXPECT_REDUCED_MOTION` to `true`/`false` before each run. For offline startup, disconnect external network interfaces (keep loopback available) and append `--offline` to the test command; it checks OS network interfaces before and after real launches and refuses to pass on a connected desktop. Hosted CI does not yet prove disconnected startup or both native motion settings. A locked desktop is not equivalent to a successful native GUI run.
+
+The pinned test-only Rust plugin and WebdriverIO are MIT-licensed. The `css-value@0.0.1` transitive npm package has no license metadata, but its installed `Readme.md` contains the MIT license. Other resolved test dependencies include permissive and existing compatible licenses; they are not part of the release feature set.
+
 ## Contributing safely
 
 Follow [AGENTS.md](AGENTS.md) and the [Git workflow](docs/agents/git-flow.md). Never put real shop records, customer images, identity documents, local settings, keys or credentials in the repository, including test fixtures. Ignore rules are a backup, not a data-classification system. Use synthetic test data. External contribution licensing/CLA decisions are pending; do not assume external contributions are accepted yet.

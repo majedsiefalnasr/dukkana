@@ -28,12 +28,15 @@ jobs:
       - run: pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis
       - name: Launch Windows x64 release app
         run: node scripts/smoke-app.mjs src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
+      - name: Validate Windows release measurement and driver exclusion
+        run: node scripts/verify-release.mjs src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
           path: |
             src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            measure-run.json
           retention-days: 7
           if-no-files-found: error
 
@@ -103,3 +106,36 @@ jobs:
           architectures=$(lipo -archs artifact/Dukkana.app/Contents/MacOS/dukkana)
           [[ " $architectures " == *" arm64 "* && " $architectures " == *" x86_64 "* ]]
           node scripts/smoke-app.mjs artifact/Dukkana.app/Contents/MacOS/dukkana
+          node scripts/verify-release.mjs artifact/Dukkana.app/Contents/MacOS/dukkana
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-measurement
+          path: measure-run.json
+          retention-days: 7
+          if-no-files-found: error
+
+  desktop-e2e:
+    name: Native E2E (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            binary: src-tauri/target/release/dukkana.exe
+          - runner: macos-15
+            binary: src-tauri/target/release/dukkana
+          - runner: macos-15-intel
+            binary: src-tauri/target/release/dukkana
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.e2e.conf.json
+      - run: node scripts/desktop-e2e.mjs ${{ matrix.binary }}
