@@ -1,0 +1,108 @@
+# M0 desktop dependency and asset review
+
+Reviewed the #8 Tauri shell at `0db62f7` (unchanged in dependency manifests, lockfiles, and app assets at `fa9a00b`) against [ADR 0003](adr/0003-license-and-service-boundary.md), #7, and #12. Both application manifests (`package.json` and `src-tauri/Cargo.toml`) declare `AGPL-3.0-only`.
+
+**Summary.** Every external package version in both lockfiles (484 total: 105 npm, 379 crates.io) has a declared license expression with a plausible route compatible with `AGPL-3.0-only`, subject to notice retention and MPL-2.0 file-level obligations. No GPLv2-only or proprietary license declaration was found in the lockfile manifests. App icon provenance is confirmed by the #8 implementer as an original programmatically generated asset (corroborated by pixel inspection; generator script not in Git). Before conveying Windows binaries publicly, two platform-level items require resolution: corresponding source / AGPL-3.0 compliance for Microsoft's statically linked `WebView2LoaderStatic.lib` (and carrying its `LICENSE.txt` / `NOTICE.txt`), plus verification of default static MSVC runtime linkage and NSIS installer payloads. This review does not authorize repository publication or binary distribution on its own.
+
+## JavaScript and build tools
+
+`pnpm-lock.yaml` (`SHA-256: 5b6ab03593688fe8e6f0d6003b6763961d8d24739309c6f9bd7bcdb7014e08d8`) locks 105 package versions: 46 platform-independent packages, 14 platform-specific optional binaries for supported M0 targets (macOS arm64/x64 and Windows x64), and 45 optional binaries for other platforms (Linux, Android, FreeBSD, OpenHarmony, Windows arm64/ia32, WASI).
+
+The runtime production dependency graph (`dependencies`) consists of four packages:
+
+- `react@19.3.1` (`MIT`)
+- `react-dom@19.3.1` (`MIT`)
+- `scheduler@0.28.0` (`MIT`, via `react-dom`)
+- `@tauri-apps/api@2.13.0` (`Apache-2.0 OR MIT`) — elect `MIT`
+
+All remaining 101 packages are `devDependencies` (Vite 8.4.6, Rolldown 1.6.0, Lightning CSS 1.33.0, TypeScript 5.9.3, Oxlint 1.100.0, Vitest 5.1.2, `@tauri-apps/cli` 2.13.1, and platform bindings).
+
+| Declared expression | Versions | Scope |
+|---|---:|---|
+| `MIT` | 75 | React, Vite, Rolldown, Vitest, Oxlint, and platform bindings |
+| `Apache-2.0 OR MIT` | 13 | `@tauri-apps/api`, `@tauri-apps/cli` 2.13.1, and CLI platform binaries |
+| `Apache-2.0` | 3 | `typescript@5.9.3`, `detect-libc@2.1.2`, `expect-type@1.4.0` |
+| `MPL-2.0` | 12 | `lightningcss@1.33.0` and 11 platform binaries (via `vite`) |
+| `ISC` | 1 | `picocolors@1.1.1` |
+| `BSD-3-Clause` | 1 | `source-map-js@1.3.0` |
+
+- **Bundled output notices:** The local Vite build (`dist/assets/index-*.js`) includes Vite's module-preload helper and bundled React/Tauri runtime code, but strips `Copyright` and `@license` comments (`0` occurrences). Ship a separate third-party notices file with any distributed build covering Meta Platforms (React, React DOM, Scheduler), Tauri Apps Contributors (`@tauri-apps/api`), and any emitted Vite/Rolldown helper notices.
+- **Lightning CSS (`MPL-2.0`):** Used only as build tooling via Vite (including macOS arm64/x64 and Windows x64 bindings); not linked into the shipped app. Re-evaluate only if redistributing build tooling itself.
+
+## Rust dependencies
+
+`src-tauri/Cargo.lock` (`SHA-256: f0ee33d5f9a34199238a8746e4fe01582f1ff2157fabf2820a23f9dcc09c2965`) locks 379 crates.io packages plus the local `dukkana` 0.1.0 crate. Core Tauri crates (`tauri` 2.13.1, `tauri-build` 2.8.1, `tauri-runtime-wry` 2.14.0, `wry` 0.58.2) declare `Apache-2.0 OR MIT`.
+
+Across the three supported M0 desktop targets (with `--features tauri/custom-protocol`), the union covers **235** unique registry crates on `normal,build` edges and **152** on `normal,no-proc-macro` edges. The remaining **144** lockfile crates are for targets outside M0's Windows x64 / macOS universal scope (Linux GTK/WebKit2GTK/D-Bus, Android JNI/NDK, iOS UIKit, WASI/WASM, EFI) — including `r-efi` (`MIT OR Apache-2.0 OR LGPL-2.1-or-later`), `target-lexicon` (`Apache-2.0 WITH LLVM-exception`), `wasi`/`wasip2`/`wit-bindgen`, `libdbus-sys`/`dbus`, `webkit2gtk`/`gtk`, `libloading`, and `sync_wrapper`.
+
+| Cargo target (`tauri/custom-protocol`) | `normal,build` crates | `normal,no-proc-macro` crates |
+|---|---:|---:|
+| `x86_64-pc-windows-msvc` | 220 | 127 |
+| `x86_64-apple-darwin` | 215 | 131 |
+| `aarch64-apple-darwin` | 215 | 131 |
+
+Normal edges without procedural macros approximate runtime-linked Rust code, though build scripts and proc macros can emit code into the binary. These graphs were resolved on a macOS arm64 host, not measured from final linked artifacts on native CI runners.
+
+The complete `Cargo.lock` (379 registry crates) groups by manifest `package.license` as follows (each count applies to the expression immediately before it):
+
+| Group | Expressions and counts |
+|---|---|
+| Single permissive | `MIT` 94, `Apache-2.0` 2, `BSD-3-Clause` 2, `ISC` 1, `Zlib` 2, `Unicode-3.0` 18 |
+| Disjunctive choices | `MIT OR Apache-2.0` 168, `Apache-2.0 OR MIT` 34, `Unlicense OR MIT` 4, `0BSD OR MIT OR Apache-2.0` 1, `BSD-3-Clause OR MIT OR Apache-2.0` 2, `CC0-1.0 OR MIT-0 OR Apache-2.0` 1 |
+| Additional choices | `MIT OR Apache-2.0 OR Zlib` 2, `MIT OR Zlib OR Apache-2.0` 2, `Zlib OR Apache-2.0 OR MIT` 15, `MIT OR Apache-2.0 OR LGPL-2.1-or-later` 2 |
+| Legacy slash notation | `MIT/Apache-2.0` 10, `Apache-2.0/MIT` 3, `Apache-2.0 / MIT` 1, `Unlicense/MIT` 2, `BSD-3-Clause/MIT` 1 |
+| With exceptions | `Apache-2.0 WITH LLVM-exception` 1, `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` 3 |
+| Conjunctive (`AND`) | `Apache-2.0 AND MIT` 1, `BSD-3-Clause AND MIT` 1, `(MIT OR Apache-2.0) AND Unicode-3.0` 1 |
+| File-level copyleft | `MPL-2.0` 5 |
+
+Key Rust licensing obligations and caveats on supported M0 targets:
+
+- **License election and legacy slash strings:** Prefer `MIT` wherever offered as an `OR` choice (and if `r-efi` ever enters a supported target, elect `MIT`). For legacy `/` expressions in supported targets, check the crate's packaged license files rather than assuming SPDX `OR` semantics: `brotli-decompressor` 6.4.2 (`BSD-3-Clause/MIT`) ships only a BSD-3-Clause `LICENSE` (Dropbox, Inc.), so retain its BSD-3-Clause notice.
+- **Conjunctive (`AND`) crates:** Satisfy **both** licenses for `dpi` 0.1.2 (`Apache-2.0 AND MIT`, including `LICENSE-LIBM-MIT`) and `brotli` 9.1.6 (`BSD-3-Clause AND MIT`), both present in runtime graphs. Include `LICENSE-UNICODE` alongside the elected license for `unicode-ident` 1.0.27 (`(MIT OR Apache-2.0) AND Unicode-3.0`, build/proc-macro path).
+- **Apache-2.0 and Unicode notices:** `tao` 0.38.0 is `Apache-2.0` only (in all three runtime graphs); retain Apache-2.0 terms and attribution. Retain Unicode-3.0 license notices for the 15 `icu_*` / `litemap` / `zerovec` / etc. runtime crates. Retain MIT/BSD/Zlib copyright and permission notices across linked crates.
+- **Third-party example attribution:** `crossbeam-channel` 0.5.17 (in runtime graphs) includes `LICENSE-THIRD-PARTY` attributing `examples/matching.rs` to Stefan Nilsson under CC BY 3.0. This example is not compiled into the app binary; preserve the notice if redistributing the crate source.
+- **MPL-2.0 crates:** All three supported targets pull `option-ext` 0.2.0 into the runtime graph (`dukkana -> tauri -> dirs -> dirs-sys -> option-ext`). Four additional MPL-2.0 crates (`cssparser` 0.38.0, `cssparser-macros` 0.7.1, `dtoa-short` 0.3.5, `selectors` 0.41.0) appear only on build/proc-macro edges. Under [MPL 2.0 §§1.5, 1.12, and 3](https://www.mozilla.org/en-US/MPL/2.0/), MPL-2.0 files may be combined in a Larger Work with `AGPL-3.0-only` unless marked "Incompatible With Secondary Licenses" (Exhibit B). None of the `.rs` files in these five crates carry an Exhibit B restriction (the Exhibit B text inside `LICENSE`/`LICENSE.txt` is only the standard MPL-2.0 template appendix; `selectors` 0.41.0 omits a standalone `LICENSE` file in its tarball but carries standard MPL-2.0 Exhibit A headers in `.rs` files). Historical commit provenance for Secondary License eligibility was not traced upstream. Before distributing binaries, include MPL-2.0 notices and keep the covered files (and any modifications) available in source form as required by MPL 2.0 §3.2.
+
+## Assets and app icon provenance
+
+`src-tauri/tauri.conf.json` configures three tracked icon files under `src-tauri/icons/` (all introduced in `0db62f7`):
+
+| File | Dimensions / format | SHA-256 |
+|---|---|---|
+| `src-tauri/icons/icon.png` | 512×512, 8-bit RGBA PNG | `3909b9c9a31e22701249611af9fb1972e1d1fde7a26db0d151014f00f69f377c` |
+| `src-tauri/icons/icon.icns` | 1024×1024 max, macOS ICNS | `fa6aba60d9854f90a41f1ef4ecdeb8fdeeabc1941d22c4ca47ca50416fc389cd` |
+| `src-tauri/icons/icon.ico` | 6-entry Windows ICO (up to 256×256) | `2fbcca6bd7ac5805671facd95aaa5da8d400fb625aede1b3fc847fe4ddd2f390` |
+
+- **Provenance:** Confirmed by the #8 implementer as an original programmatically generated placeholder asset: a transparent 512×512 RGBA PNG with a navy rounded rectangle (`#1f2937`) and white inner border created with Pillow 13.0.0, with `.ico` and `.icns` generated via `pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/icons` (`@tauri-apps/cli` 2.13.1), using no external assets.
+- **Independent verification & limit:** Direct inspection of `icon.png` confirms 512×512 8-bit RGBA (`color_type=6`), no embedded PNG text metadata chunks, and sampled pixel colors matching `#000000(a=0)`, `#1f2937(a=255)`, and `#ffffff(a=255)`. Because the Pillow generator script is not committed in Git, origin rests on the implementer's attestation corroborated by these bytes. No additional images, SVGs, or font files are referenced in `index.html` or `src/main.tsx`.
+
+## Platform binary and installer components
+
+- **`webview2-com-sys` 0.39.1 (`WebView2LoaderStatic.lib`):** The crate declares `MIT`, but its `src/lib.rs` statically links `WebView2LoaderStatic` on `target_env = "msvc"` and bundles Microsoft's prebuilt `.lib` / `.dll` binaries without Microsoft's license or notice files. `x64/WebView2LoaderStatic.lib` in the crate matches `build/native/x64/WebView2LoaderStatic.lib` in [Microsoft.Web.WebView2 1.0.3800.47](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47) byte-for-byte (`SHA-256: 89c6b872783b8f6c3cedbff618adb42082d455c615453ae10cfc753f1e8f25d8`). That NuGet package ships a Microsoft BSD-3-Clause-style `LICENSE.txt` and a `NOTICE.txt` (including third-party notices such as Antlr3.Runtime BSD-3-Clause and Microsoft's open-source/LGPL reverse-engineering notice).
+  - **Unknown / decision required before Windows binary distribution:** Neither the crate nor the NuGet package provides source code for `WebView2LoaderStatic.lib`. Static linkage into an `AGPL-3.0-only` executable raises an unresolved Corresponding Source question under [AGPL-3.0 §§1 and 6](https://spdx.org/licenses/AGPL-3.0-only.html): whether `WebView2LoaderStatic.lib` qualifies as a System Library (typically disputed for third-party SDK static loaders) or whether public source is available. Before distributing Windows binaries publicly, retain Microsoft's `LICENSE.txt` and `NOTICE.txt`, and decide on a compliant path (e.g., verify source availability or System Library eligibility with legal counsel, switch to dynamic loading / an alternative loader path if viable, or evaluate an explicit AGPL-3.0 §7 Additional Permission if all copyright holders agree), then re-review.
+- **Windows installer and C runtime defaults:** `tauri-utils` 2.11.1 defaults to `DownloadBootstrapper` for the Microsoft WebView2 Runtime (kept separate from the statically linked loader) and `staticVCRuntime: true` (linking MSVC runtime via `static_vcruntime` 3.0.0). Before shipping Windows installers publicly, inspect the built NSIS installer to inventory embedded NSIS plugins/stubs, verify Microsoft's WebView2 Runtime and Visual C++ runtime redistribution terms, and confirm System Library applicability for static MSVC runtime linkage under AGPL-3.0 §1.
+- **macOS `.app` bundle:** macOS relies on system WebKit (OS-provided). Before shipping macOS releases publicly, inspect the final universal `.app` bundle (`otool -L` and bundle contents) to confirm no unexpected third-party binaries or frameworks are embedded.
+
+## Remediation checklist before publication and distribution
+
+1. **Before #8 acceptance (code/repo level):** No blocking license conflict in source manifests; icon provenance is attested as original. Optional cleanup: keep or commit a small icon generator script if reproducible asset provenance in Git is desired, and replace the placeholder icon before public product launch (per ADR 0003, trademarks are outside AGPL-3.0).
+2. **Before public repository visibility (#12):** Complete the remaining #12 items outside this review (root `LICENSE` + notices, `README.md`, `SECURITY.md`, full Git history secret scan, GitHub Actions log review, and explicit owner confirmation).
+3. **Before distributing release binaries:**
+   - Resolve the `WebView2LoaderStatic.lib` AGPL-3.0 Corresponding Source question and verify static MSVC runtime + NSIS installer payload licensing.
+   - Ship a complete third-party notices bundle covering JS runtime deps (React, React DOM, Scheduler, `@tauri-apps/api`, Vite/Rolldown emitted helpers), Rust runtime/emitted deps (MIT, Apache-2.0 including `tao`, BSD-3-Clause including `brotli`/`brotli-decompressor`, Zlib, Unicode-3.0, dual `AND` crates `dpi`/`brotli`, MPL-2.0 `option-ext`), and Microsoft WebView2 SDK `LICENSE.txt` / `NOTICE.txt`.
+   - Provide Corresponding Source (including build scripts) per AGPL-3.0 §6 and MPL-2.0 §3.2, and re-run this review whenever dependencies, Cargo features, or bundle targets change.
+
+## Reproducible verification steps and limits
+
+1. **npm lockfile (`0db62f7`):** Enumerate all 105 `packages` entries in `pnpm-lock.yaml`, compare each exact `name@version` `dist.integrity` in local pnpm metadata cache or public npm registry version metadata against the lockfile's SHA-512 integrity, and group by `license`. All 105 matched. *Limit:* validates manifest declarations and integrity metadata without unpacking and auditing every file inside all 105 npm tarballs.
+2. **Cargo lockfile (`0db62f7`):** For all 379 registry entries in `src-tauri/Cargo.lock`, read the local `.crate` cache or `https://static.crates.io/crates/{name}/{name}-{version}.crate`, verify SHA-256 against `checksum`, extract `{name}-{version}/Cargo.toml`, and tally `package.license`. All 379 matched. Inspect packaged license/notice files and `.rs` headers for `MPL-2.0`, `AND`, legacy `/`, `crossbeam-channel`, `tao`, and `webview2-com-sys`.
+3. **Supported-platform Cargo graphs:** From `src-tauri/` with Cargo 1.101.0, run for each target (`x86_64-pc-windows-msvc`, `x86_64-apple-darwin`, `aarch64-apple-darwin`), deduplicating by `name version` and excluding `dukkana`:
+   ```sh
+   cargo tree --locked --target "$target" --features tauri/custom-protocol \
+     --edges normal,build --prefix none --format '{p}|{l}'
+   ```
+   Repeat with `--edges normal,no-proc-macro`.
+4. **WebView2 binary match:** Compare SHA-256 of `x64/WebView2LoaderStatic.lib` inside `webview2-com-sys-0.39.1.crate` against `build/native/x64/WebView2LoaderStatic.lib` in NuGet `Microsoft.Web.WebView2.1.0.3800.47.nupkg` (`89c6b872...`).
+5. **Icon verification:** Compute SHA-256 of the three tracked icons under `src-tauri/icons/` and parse `icon.png` IHDR/IDAT chunks to confirm dimensions, color type, absence of text chunks, and sampled RGBA colors.
+
+**Explicit exclusions:** This review does not constitute legal advice and does not cover a full file-by-file copyright/license scan of all 484 packages, inspection of final CI-built Windows `.exe`/NSIS or macOS universal `.app` binaries, GitHub Actions workflow third-party actions, full Git history / Actions-log secret checks, or the owner's separate visibility decision under #12.
