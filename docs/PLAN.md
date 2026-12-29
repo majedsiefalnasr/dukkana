@@ -10,21 +10,26 @@
 | الموضوع | القرار | السبب |
 |---|---|---|
 | السيرفر | كمبيوتر المحل (Mac أو Windows) | التطبيق يشغّل السيرفر، والموبايلات تتصل على نفس الواي فاي |
+| لغة السيرفر | Rust داخل Tauri (بدون runtime إضافي) | حجم أصغر وأداء أحسن، ومكتبات التشفير والـ SQLite ناضجة (ADR 0002) |
 | الموبايل | Android فقط حتى M9 | iOS يحتاج Mac وحساب Apple، يتضاف لو فيه طلب |
-| المنصات | Windows، macOS، Android | كود Flutter واحد |
+| المنصات | Windows x64، macOS universal (Intel وApple Silicon) من أول يوم، ثم Android، ثم iOS لاحقاً | كود واحد عبر Tauri 2، والبناء لـ Windows وmacOS يتم في CI |
 | الفروع (M8) | بعد الإصدار الأول (v2) | التزامن بين الفروع أصعب جزء |
 | المصادقة | TOTP أولاً مع كودات استرجاع، Passkey لما يبقى فيه دومين HTTPS | Passkey يحتاج HTTPS ودومين |
 | صفحة تتبع العميل | على دومين خاص، ونبدأ بالشبكة المحلية | مفيش اعتماد على Firebase |
 | التوقيع | Apple Developer وWindows Code Signing في M9 | تكلفة، تتقرر قبلها |
 | الاشتراكات | مؤجلة | المشروع مفتوح المصدر |
-| الواجهة | Flutter، مكتبة shadcn-style (shadcn_flutter أو forui) بعد prototype مقارنة | واحدة لكل المنصات، ودعم RTL للعربي |
+| الواجهة | React + TypeScript + shadcn/ui + motion داخل Tauri 2 (بدل Flutter) | شكل وأداء أحسن في المقارنة، حركة مكتوبة بـ motion، ودعم RTL للعربي (ADR 0002) |
+| التشفير | SQLite + AES-GCM للحقول الحساسة، المفتاح في Keychain (mac) / DPAPI (Windows) | أبسط للبداية، وSQLCipher يتقيّم في M10 |
+| الأداء (معيار قبول) | جهاز مرجعي Core i3 و4–8 GB RAM؛ 60 إطار/ثانية بدون تقطيع؛ فتح التطبيق أقل من ثانيتين؛ الذاكرة أقل من 200 MB | أرقام تتعدل بعد أول قياس، والقياس يتعمل على x64 بس |
+| قواعد الحركة | `transform` و`opacity` بس، احترام إعداد "تقليل الحركة"، تجربة كل حركة على WebView2 (Windows) وWebKit (mac) | الاتنين بيعرضوا الصفحة بشكل مختلف شوية |
+| بيئة تجربة Windows | VM أو Bottles على mac | الـ VM على Apple Silicon بيكون ARM64، فمش بيصلح للقياس، بس للفحص البصري |
 | منهجية التطوير | Matt Pocock skills (grill-with-docs ← to-spec ← to-tickets ← tdd ← code-review ← pr ← retro) | تقسيم واضح لـ tickets رأسية |
 
 ## الـ Milestones
 | # | المرحلة | أيام العمل التقريبية | معيار الإنجاز |
 |---|---|---|---|
-| M0 | الأساس: repo، ترخيص، ADR، CI (analyze/test/build لـ Win/Mac/Android)، ترجمة عربي/إنجليزي وRTL | 8 | CI أخضر على المنصات الثلاثة |
-| M1 | السيرفر وقاعدة البيانات: تصميم جداول جديد، migrations، سيرفر في isolate، تشفير AES-GCM بمفتاح في Keychain/DPAPI، سجل تدقيق، نسخ احتياطي | 15 | اختبار migrations واسترجاع نسخة احتياطية |
+| M0 | الأساس: repo، ترخيص، ADR، CI (typecheck/test/build لـ Windows x64 وmacOS universal وAndroid)، ترجمة عربي/إنجليزي وRTL، قياس الأداء على الجهاز المرجعي | 8 | CI أخضر على المنصات الثلاثة، وقياس الأداء مسجل مقابل الأرقام |
+| M1 | السيرفر وقاعدة البيانات: تصميم جداول جديد، migrations، سيرفر Rust داخل Tauri، تشفير AES-GCM بمفتاح في Keychain/DPAPI، سجل تدقيق، نسخ احتياطي | 15 | اختبار migrations واسترجاع نسخة احتياطية |
 | M2 | الأمان: Argon2id، TOTP وكودات استرجاع، جلسات بـ hash، قفل الحساب وRate limiting، الأدوار وصلاحيات كل endpoint | 10 | اختبار كل endpoint مع كل دور |
 | M3 | الصيانة: استلام الجهاز، مراحل كـ state machine، قطع الغيار، الفني والعمولة، موافقة العميل، التسليم برمز، الضمان | 15 | اختبار كل انتقال مرحلة |
 | M4 | الكاشير والمخزون: الأصناف والباركود، IMEI، حركات المخزون، الموردين والمشتريات، البيع والمرتجع والآجل | 25 | حسابات بالقروش بدون أخطاء كسور |
@@ -50,6 +55,9 @@ M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 �
 
 ## خطوات مفتوحة
 - [ ] التأكد من العلامة التجارية "دكانة" في السجل المصري.
-- [ ] prototype مقارنة shadcn_flutter وforui (شاشة كاشير وشاشة قائمة، عربي RTL، Mac/Windows/Android).
+- [x] prototype مقارنة (تم: React + Tauri 2 اتفضّل على Flutter، التفاصيل في ADR 0002).
+- [ ] تجهيز بيئة Windows (VM أو Bottles) للفحص البصري، وجهاز x64 للقياس، قبل M0.
+- [ ] Android: prototype صغير بـ Tauri 2 mobile قبل مرحلة الموبايل.
+- [ ] إعادة فحص الحركة بالعين على Windows وmacOS (الـ prototype ما اتشافش بالفيديو).
 - [ ] `/setup-matt-pocock-skills` (tracker: GitHub Issues، labels، مكان الـ docs).
 - [ ] M0: تحويل المرحلة لـ spec وtickets.
