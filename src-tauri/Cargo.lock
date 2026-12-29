@@ -654,10 +654,13 @@ dependencies = [
 name = "dukkana"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-os",
  "tauri-plugin-store",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

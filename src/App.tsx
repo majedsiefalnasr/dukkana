@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import { version } from '../src-tauri/tauri.conf.json';
 import { Button } from './components/ui/button';
 import { formatNumber } from './lib/format';
 import { applyDocumentLocale } from './lib/i18n';
 import { getDirection, type AppLocale } from './lib/locale';
 import { persistLocalePreference } from './lib/locale-persistence';
+import { runMeasurementIfRequested, waitForShellFonts } from './lib/measure';
 import { getShellTransitionConfig } from './lib/motion';
 
 type ShellView = 'home' | 'status';
@@ -25,7 +27,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
     async function signalReady() {
       if (typeof document !== 'undefined' && 'fonts' in document) {
         try {
-          await document.fonts.ready;
+          await waitForShellFonts();
         } catch {
           // Continue readiness signal even if fonts API fails.
         }
@@ -34,6 +36,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
       if (active && isTauri()) {
         try {
           await invoke('shell_ready');
+          await runMeasurementIfRequested();
         } catch (error) {
           console.error(error);
         }
@@ -112,7 +115,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
             className="border-t border-border pt-3 text-xs text-muted-foreground"
           >
             <span>{t('meta.versionLabel')}: </span>
-            <span dir="ltr">{formatNumber(0, locale)}.{formatNumber(1, locale)}.{formatNumber(0, locale)}</span>
+            <span dir="ltr">{version}</span>
           </div>
         </aside>
 

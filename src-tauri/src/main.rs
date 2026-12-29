@@ -1,5 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod measure;
+
+use std::time::Instant;
+
 #[tauri::command]
 fn shell_ready(app: tauri::AppHandle) {
     if std::env::args().any(|arg| arg == "--smoke-test") {
@@ -9,10 +13,28 @@ fn shell_ready(app: tauri::AppHandle) {
 }
 
 fn main() {
+    let started = Instant::now();
+    let options = measure::Options::from_args(std::env::args_os()).unwrap_or_else(|reason| {
+        eprintln!("{reason}");
+        std::process::exit(2);
+    });
+
     tauri::Builder::default()
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_store::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![shell_ready])
+        .manage(measure::Measurement::new(started, options))
+        .invoke_handler(tauri::generate_handler![
+            shell_ready,
+            measure::measure_requested,
+            measure::measure_ready,
+            measure::measure_idle_memory,
+            measure::measure_finish,
+            measure::measure_failed
+        ])
+        .setup(|app| {
+            measure::start_watchdog(app.handle());
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("failed to run Dukkana");
 }
