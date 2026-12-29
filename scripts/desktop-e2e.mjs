@@ -8,7 +8,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { remote } from 'webdriverio';
 
 const binary = resolve(process.argv[2]);
-assert((await readFile(binary)).includes('TAURI_WEBDRIVER_PORT'), 'Test binary lacks embedded driver marker');
+const contents = await readFile(binary);
+for (const marker of ['TAURI_WEBDRIVER_PORT', '/session/{session_id}/actions']) {
+  assert(contents.includes(marker), `Test binary lacks embedded driver marker: ${marker}`);
+}
 const windows = process.platform === 'win32';
 assert(windows || process.platform === 'darwin', 'Native desktop runner required');
 const id = 'io.github.majedsiefalnasr.dukkana.e2e';
@@ -77,23 +80,83 @@ async function localeIs(browser, locale) {
   assert(direction === 'rtl' ? sidebar > content : sidebar < content, 'Sidebar mirrors with direction');
 }
 
+async function assertDigits(browser) {
+  const sample = await browser.$('[data-testid="shell-number-sample"]');
+  await sample.waitForDisplayed();
+  const text = await sample.getText();
+  assert.equal(text.replace(/[^0-9]/g, ''), '1234567890');
+  assert(!/[\u0660-\u0669\u06f0-\u06f9]/u.test(text));
+}
+
+async function assertTransition(browser, reduced) {
+  // No mocked preferences. Arm observation before the real WebDriver click;
+  // the new keyed view may finish its entrance before the click command returns.
+  await browser.execute(() => {
+    const selector = '[data-testid="shell-transition"]';
+    const previous = document.querySelector(selector);
+    const samples = [];
+    let started;
+    const sample = () => {
+      const node = document.querySelector(selector);
+      if (!node || node === previous) return;
+      started ??= performance.now();
+      const style = getComputedStyle(node);
+      samples.push({ opacity: Number(style.opacity), x: style.transform === 'none' ? 0 : new DOMMatrixReadOnly(style.transform).m41,
+        animations: node.getAnimations().filter((animation) => animation.pending || animation.playState === 'running').length });
+    };
+    const observer = new MutationObserver(sample);
+    observer.observe(document.getElementById('shell-content'), { childList: true });
+    window.transitionEvidence = { samples, done: false, visibleThroughout: document.visibilityState === 'visible' };
+    const onVisibilityChange = () => { window.transitionEvidence.visibleThroughout = false; };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const frame = () => {
+      sample();
+      if (started !== undefined && performance.now() - started >= 400) {
+        observer.disconnect();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.transitionEvidence.done = true;
+      } else requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  await browser.$('#nav-status').click();
+  try {
+    await browser.waitUntil(() => browser.execute(() => window.transitionEvidence.done));
+  } catch (error) {
+    const diagnostics = await browser.execute(() => ({ visibility: document.visibilityState, focus: document.hasFocus(), samples: window.transitionEvidence.samples.length, status: document.getElementById('nav-status').getAttribute('aria-current') }));
+    throw new Error(`Transition observation failed: ${JSON.stringify(diagnostics)}`, { cause: error });
+  }
+  const { samples, visibleThroughout } = await browser.execute(() => window.transitionEvidence);
+  assert(visibleThroughout, 'Webview was not visible throughout the transition');
+  assert(samples.length >= 2, 'Missing transition samples');
+  const final = samples.at(-1);
+  assert.equal(final.opacity, 1);
+  assert.equal(final.x, 0);
+  assert.equal(final.animations, 0);
+  if (reduced) {
+    assert(samples.every(({ opacity, x, animations }) => opacity === 1 && x === 0 && animations === 0), 'Reduced motion produced visible motion or active animations');
+  } else {
+    assert(samples.some(({ opacity }) => opacity < 1), 'Normal motion did not change opacity');
+    assert(samples.some(({ x }) => x !== 0), 'Normal motion did not translate the view');
+  }
+  console.log(`Transition evidence: ${samples.length} samples, reduced=${reduced}, active animations=${Math.max(...samples.map(({ animations }) => animations))}`);
+}
+
 try {
   await withApp(async (browser) => {
     await localeIs(browser, expected);
     await browser.$(`#lang-${other}`).click();
     await localeIs(browser, other);
     await browser.waitUntil(async () => (await readFile(store, 'utf8').then(JSON.parse).catch(() => ({}))).locale === other);
-    await browser.$('#lang-ar').click();
-    await localeIs(browser, 'ar');
-    await browser.$('#nav-status').click();
-    const sample = await browser.$('[data-testid="shell-number-sample"]');
-    await sample.waitForDisplayed();
-    assert.equal((await sample.getText()).replace(/[^0-9]/g, ''), '1234567890');
-    assert(!/[\u0660-\u0669\u06f0-\u06f9]/u.test(await sample.getText()));
+    await assertDigits(browser);
+    await browser.$(`#lang-${expected}`).click();
+    await localeIs(browser, expected);
+    await assertDigits(browser);
     const nativeReducedMotion = await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
     if (expectedMotion !== undefined) assert.equal(String(nativeReducedMotion), expectedMotion, 'Native motion preference did not reach the webview');
     assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(nativeReducedMotion));
     assert.equal(await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'), String(nativeReducedMotion));
+    await assertTransition(browser, nativeReducedMotion);
     console.log(`Native webview reduced motion: ${nativeReducedMotion}`);
     await browser.$(`#lang-${other}`).click();
     await browser.waitUntil(async () => (await readFile(store, 'utf8').then(JSON.parse).catch(() => ({}))).locale === other);

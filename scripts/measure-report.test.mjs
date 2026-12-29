@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarizeStartup, validateReport } from './measure-report.mjs';
+import { summarizeStartup, validateReport, validateFullReport } from './measure-report.mjs';
 
 function windowsReport(overrides = {}) {
   return {
@@ -57,6 +57,19 @@ function macReport(memory = {}) {
     },
   });
 }
+
+describe('validateFullReport', () => {
+  it('requires complete evidence, not performance targets', () => {
+    const report = windowsReport();
+    expect(validateFullReport(report)).toEqual([]);
+    expect(validateFullReport(macReport())).toEqual([]);
+    expect(validateFullReport(macReport({ idleMs: 500, idleRequirementMet: false })).join()).toContain('memory.idle');
+    expect(validateFullReport(windowsReport({ motion: { ...report.motion, visibleThroughout: false } })).join()).toContain('motion.visibleThroughout');
+    expect(validateFullReport(windowsReport({ motion: { ...report.motion, count: 0 } })).join()).toContain('motion.count');
+    expect(validateFullReport(windowsReport({ memory: { ...report.memory, status: 'unavailable', reason: 'failed', bytes: null } })).join()).toContain('memory.status');
+    expect(validateFullReport(windowsReport({ motion: { ...report.motion, targetMet: false, shareAtOrBelow20Ms: 0.5 } }))).toEqual([]);
+  });
+});
 
 describe('validateReport', () => {
   it('accepts a measured Windows report and an unavailable macOS report', () => {

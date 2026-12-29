@@ -35,6 +35,7 @@ function mockShell({ stallAtEnd = false, initiallyActive = false } = {}) {
     fonts: Object.assign([{ family: 'Cairo', status: 'loaded' }], { ready: Promise.resolve() }),
     documentElement: { lang: 'en', dir: 'ltr' },
     visibilityState: 'visible',
+    hasFocus: () => false,
     elementFromPoint: () => status,
     querySelector: () => ({}),
     addEventListener: vi.fn(),
@@ -68,7 +69,7 @@ describe('measurement mode', () => {
     const run = runMeasurementIfRequested();
     await vi.runAllTimersAsync();
     await run;
-    expect(invoke).toHaveBeenCalledWith('measure_failed', expect.objectContaining({ reason: expect.stringContaining('No animation frame') }));
+    expect(invoke).toHaveBeenCalledWith('measure_failed', expect.objectContaining({ reason: expect.stringContaining('No animation frame arrived within one second (motion closing frame; visibility=visible; focus=false)') }));
     expect(invoke).not.toHaveBeenCalledWith('measure_finish', expect.anything());
   });
 
