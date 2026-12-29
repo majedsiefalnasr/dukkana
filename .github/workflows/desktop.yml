@@ -1,0 +1,105 @@
+name: Desktop
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 build and smoke
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Launch Windows x64 release app
+        run: node scripts/smoke-app.mjs src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          retention-days: 7
+          if-no-files-found: error
+
+  macos-build:
+    name: macOS universal build
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm tauri build --target universal-apple-darwin --bundles app
+      - name: Package universal app preserving permissions and bundle structure
+        run: |
+          cd src-tauri/target/universal-apple-darwin/release/bundle/macos
+          architectures=$(lipo -archs Dukkana.app/Contents/MacOS/dukkana)
+          echo "Universal app architectures: $architectures"
+          [[ " $architectures " == *" arm64 "* && " $architectures " == *" x86_64 "* ]]
+          tar -czf "$GITHUB_WORKSPACE/dukkana-macos-universal.tar.gz" Dukkana.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: dukkana-macos-universal.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+  macos-smoke:
+    name: macOS ${{ matrix.arch }} smoke
+    needs: macos-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            node-arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+            node-arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-universal
+          path: artifact
+      - name: Launch same universal app natively
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          test "$(node -p 'process.arch')" = "${{ matrix.node-arch }}"
+          tar -xzf artifact/dukkana-macos-universal.tar.gz -C artifact
+          architectures=$(lipo -archs artifact/Dukkana.app/Contents/MacOS/dukkana)
+          [[ " $architectures " == *" arm64 "* && " $architectures " == *" x86_64 "* ]]
+          node scripts/smoke-app.mjs artifact/Dukkana.app/Contents/MacOS/dukkana
