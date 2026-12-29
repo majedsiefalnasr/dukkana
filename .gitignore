@@ -3,6 +3,7 @@ node_modules/
 dist/
 coverage/
 /src-tauri/target/
+/src-tauri/gen/
 
 # Environment and machine-local configuration
 .env
@@ -24,6 +25,15 @@ national_ids/
 *.sqlite
 *.sqlite3
 *.db
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db-wal
+*.db-shm
+*.db-journal
 *.csv
 *.xlsx
 *.pdf
@@ -42,8 +52,10 @@ images/
 *.svg
 *.ico
 *.icns
-!/src-tauri/icons/
-!/src-tauri/icons/**
+/src-tauri/icons/*
+!/src-tauri/icons/icon.png
+!/src-tauri/icons/icon.ico
+!/src-tauri/icons/icon.icns
 
 # Secrets, signing material and certificates
 *.key

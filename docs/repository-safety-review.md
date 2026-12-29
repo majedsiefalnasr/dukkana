@@ -1,13 +1,13 @@
 # Pre-publication repository safety review
 
-Review date: 2026-12-29. Baseline: integration commit `7a729e9`, before M0 app bootstrap (#8) was integrated. This is evidence for the owner's separate visibility decision, not a decision to publish. The repository remains private.
+Review date: 2026-12-29. Integration baseline: `7a729e9`. The fresh remote snapshot includes PR #15 (head `0db62f7`) and PR #16 (head `8fcc844`), before their review fixes and integration. This is evidence for the owner's separate visibility decision. The repository remains private.
 
 | Area | Finding | Remaining action |
 | --- | --- | --- |
-| Remote Git history | A fresh mirror clone contained 10 refs and 18 unique commits. Gitleaks 8.30.1 scanned all refs, including separate merge-parent diffs; exit 0, no leaks found. All 13 unique historical file paths were Markdown documentation. | Repeat on a fresh mirror after integration, including all advertised refs. Review any findings privately, rotate exposed credentials, and remediate history before publication. |
-| Local Git history and files | The baseline's branch, tag and remote refs contained 18 commits. The full-history scan and working-tree scan both exited 0. Local tool version and download digest were verified. | Repeat against the final publication candidate, including new files. Local tool checkpoint refs are not publication refs; do not publish them. |
-| GitHub Actions | `gh run list --limit 100` returned zero available runs. There were no available logs to inspect; this is not a clearance for future logs. | After CI runs, review all available logs and downloadable artifacts, checking for credentials, customer data and private paths. Inspect relevant workflow configuration and remove unsafe logs/artifacts; rotate credentials if exposed. |
-| Dependencies | The baseline contained documentation only: no npm or Cargo manifests/lockfiles, copied UI components or bundled assets. No app dependency inventory was available to assess. Gitleaks CLI and `actions/checkout` report MIT licenses; these are CI/developer tools, not components distributed within the app. | Complete the resolved dependency and asset review after #8 and all remaining M0 tickets are integrated. Do not publish based solely on this baseline. |
+| Remote Git history | A fresh mirror clone contained 16 advertised refs and 22 unique commits, including both PR head and generated merge refs. Gitleaks 8.30.1 scanned all refs, including separate merge-parent diffs; exit 0, no leaks found. The 37 unique historical paths include source, manifests, lockfiles and three icon files; the path-name check found no matches for customer-data/national-ID directories, environment files, credentials, database or key files. | Repeat on a fresh mirror after integration, including all advertised refs. Review binary content and any findings privately, rotate exposed credentials, and remediate history before publication. |
+| Local Git history and files | The local all-ref scan (including local checkpoint refs) and working-tree scan both exited 0 with Gitleaks 8.30.1. | Repeat against the final publication candidate, including new files. Local tool checkpoint refs are not publication refs; do not publish them. |
+| GitHub Actions | The three available runs and six completed job logs were reviewed as described below. The redacted log scan exited 0. | Repeat after review fixes and integration; inspect downloadable build artifacts before publication. Remove unsafe logs/artifacts and rotate exposed credentials if necessary. |
+| Dependencies | The remote snapshot now includes the app's npm and Cargo manifests, their lockfiles and icon files. The dependency and asset review is tracked by #8 in `docs/m0-dependency-review.md`; it is separate from this history and log review. Gitleaks CLI and `actions/checkout` report MIT licenses and are CI/developer tools. | Review the resolved dependency and asset findings from #8, including required notices, and repeat after the remaining M0 tickets are integrated. |
 | Reporting | The repository was private and the private vulnerability reporting endpoint returned HTTP 404. The security policy documents the intended reporting form and existing private collaborator channel. | The owner must confirm a working private route and enable/verify GitHub private vulnerability reporting when available. |
 
 Secret scan commands (use a separate temporary mirror, not the application working tree):
@@ -18,6 +18,23 @@ gitleaks dir --redact=100 --no-banner .
 ```
 
 A clean scan means the scanner found no matching secrets. It cannot prove the absence of sensitive data, secrets outside its rules, binary customer documents, inaccessible refs, deleted logs or external copies. Review the actual publication candidate and do not share scan output that contains private metadata.
+
+## Actions log review
+
+The run list was refreshed on the review date. All three listed runs had completed by the final retrieval. The six job logs were downloaded to a separate local temporary directory using `gh run view --job ... --log` or the Actions job-log API. The review covered 2,764 log lines:
+
+| Run | Job and conclusion | Lines |
+| --- | --- | ---: |
+| [52599744965](https://github.com/majedsiefalnasr/dukkana/actions/runs/52599744965) (#16 push) | `162762246362` secret-scan, success | 170 |
+| [52599876810](https://github.com/majedsiefalnasr/dukkana/actions/runs/52599876810) (#16 PR) | `162762708075` secret-scan, success | 183 |
+| [52599863238](https://github.com/majedsiefalnasr/dukkana/actions/runs/52599863238) (#15 PR) | `162762658616` macOS universal build, success | 1,122 |
+| Same desktop run | `162762658948` Windows x64 build and smoke, success | 1,009 |
+| Same desktop run | `162763902882` macOS x86_64 smoke, failure | 140 |
+| Same desktop run | `162763902997` macOS arm64 smoke, failure | 140 |
+
+Gitleaks 8.30.1 (`gitleaks dir --redact=100 --no-banner`) scanned the downloaded logs and exited 0. Additional keyword checks for credential values, private-key headers, customer data, national IDs and local filesystem paths found masked runner credentials, authentication configuration, scanner/test context and CI runner paths. No candidate literal credential values, customer-data/national-ID keyword matches or non-runner local paths were found by these checks. Raw log lines and private metadata are omitted from this report.
+
+The desktop run listed two unexpired artifacts (`macos-universal` and `windows-x64`); neither secret-safety run listed artifacts. Artifact contents have not been examined in this review and remain a publication follow-up. The desktop run failed its two macOS smoke jobs, so these records do not establish a passing desktop CI result. Fresh runs and any new artifacts must be reviewed after integration.
 
 ## Dependency license follow-up (publication blocker)
 
