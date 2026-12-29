@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+:root {
+  --background: oklch(0.985 0.002 247.839);
+  --foreground: oklch(0.18 0.015 264.052);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.18 0.015 264.052);
+  --primary: oklch(0.24 0.025 264.052);
+  --primary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.955 0.005 264.531);
+  --muted-foreground: oklch(0.46 0.02 264.364);
+  --border: oklch(0.895 0.008 264.531);
+  --ring: oklch(0.48 0.035 264.364);
+  --radius: 0.5rem;
+}
+
+@theme inline {
+  --font-sans: "Cairo", system-ui, -apple-system, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: "Cairo", system-ui, -apple-system, sans-serif;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

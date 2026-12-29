@@ -10,6 +10,8 @@ fn shell_ready(app: tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
         .invoke_handler(tauri::generate_handler![shell_ready])
         .run(tauri::generate_context!())
         .expect("failed to run Dukkana");
