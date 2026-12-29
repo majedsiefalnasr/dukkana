@@ -2,7 +2,7 @@
 
 ## Foundation
 - **Name:** Dukkana (دكانة), a general shop-management app (point of sale, inventory, cash box, maintenance, reports). Not limited to maintenance.
-- **License:** GNU Affero General Public License v3.0 (AGPL-3.0), pending M0 documentation and full-history secret review. AGPL-3.0 is an OSI-approved open-source license; third-party dependencies and code contributions must be reviewed for compatibility.
+- **License:** GNU Affero General Public License v3.0 (AGPL-3.0), pending M0 license files and full-history secret, Actions-log, and dependency review. After those reviews, the repository is intended to become public before M0 implementation. AGPL-3.0 is an OSI-approved open-source license; third-party dependencies and code contributions must be reviewed for compatibility.
 - **Clean room:** code is written from scratch. Nothing is copied from the original project `Ahshika/FixTrack` (it has no license for reuse). Ideas only.
 - **Secrets:** customer data, images, national IDs, and settings stay outside the repo. A strict `.gitignore` and a secret scan run before every push. Any Firebase or encryption key is stored as a placeholder.
 
@@ -14,7 +14,7 @@ These decisions are the initial direction, not final. Before each milestone we r
 | Server | The shop computer (Mac or Windows). The app runs the server, and phones connect over the same Wi-Fi | Keeps data local |
 | Server language | Rust inside Tauri (no extra runtime) | Smaller size, better performance, mature crypto and SQLite libraries (ADR 0002) |
 | Mobile | Android only until M9 | iOS needs a Mac and an Apple account; added if requested |
-| Platforms | Windows 10/11 x64 and macOS 13.3+ universal (Intel and Apple Silicon) from day one, then Android, then iOS later | One codebase via Tauri 2; Windows and macOS builds run in CI |
+| Platforms | Windows 10 22H2/11 x64 and macOS 13.3+ universal (Intel and Apple Silicon) from day one, then Android, then iOS later | Windows 10 22H2 is retained as a target despite end of support; CI builds Windows x64 and both macOS architectures |
 | Branches (M8) | After the first release (v2) | Syncing between branches is the hardest part |
 | Authentication | TOTP first with recovery codes; Passkey once an HTTPS domain exists | Passkey requires HTTPS and a domain |
 | Customer tracking page | On a dedicated domain; start with the local network | No dependency on Firebase |
@@ -24,7 +24,7 @@ These decisions are the initial direction, not final. Before each milestone we r
 | First-launch language | An English OS locale selects English; all other locales select Arabic. An explicit user selection is persisted and takes precedence on later launches. Use Latin digits in both locales. | Prioritize Arabic for the target market while making English Windows setups usable. Latin digits match common barcodes and device identifiers. |
 | Desktop application identifier | `io.github.majedsiefalnasr.dukkana` | Does not require owning a domain; set before M0 bundles and signing identities are created. |
 | Storage | SQLite + AES-GCM for sensitive fields; key in Keychain (macOS) / DPAPI (Windows) | Simplest start; SQLCipher evaluated in M10 |
-| Performance (acceptance) | Reference device: Core i3 with 4 to 8 GB RAM; 60 frames per second without jank; app opens in under 2 seconds; memory under 200 MB | Numbers change after the first measurement; measurements run on x64 only |
+| Performance (acceptance) | Reference device: Core i3 with 4 to 8 GB RAM; startup under 2 seconds; 60 frames per second without jank; memory under 200 MB as a provisional goal with platform-specific metrics | M0 establishes measurable per-platform baselines; callback timing is a motion proxy, and measurements run on x64 hardware for the reference-device decision |
 | Motion rules | Animate only `transform` and `opacity`; respect the OS "reduce motion" setting; test every motion on WebView2 (Windows) and WebKit (macOS) | The two engines render pages slightly differently |
 | Windows test environment | Parallels on Mac for visual checks, builds in CI; performance measured on real x64 hardware | An Apple Silicon VM runs Windows ARM, which is fine for visual checks but not x64 performance |
 | Development method | Matt Pocock skills (grill-with-docs, then to-spec, to-tickets, tdd, code-review, pr, retro) | Clear vertical tickets |
@@ -32,7 +32,7 @@ These decisions are the initial direction, not final. Before each milestone we r
 ## Milestones
 | # | Stage | Estimated working days | Acceptance criteria |
 |---|---|---|---|
-| M0 | Technical foundation only: repository foundation and AGPL-3.0 license, ADRs, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL-capable structure, OS-locale-based Arabic/English setup with persisted user choice, and a performance measurement tool | 8 (provisional) | CI green on Windows and macOS; built applications launch on both platforms; language switching reverses text direction and persists after restart; UI works offline and respects reduced motion; a baseline measurement is recorded on the available Mac; macOS and Windows-in-Parallels visual checks are recorded; no cashier features and no business-data storage |
+| M0 | Technical foundation only: repository foundation and AGPL-3.0 license, ADRs, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL-capable structure, OS-locale-based Arabic/English setup with persisted user choice, and a performance measurement tool | 8 (provisional) | CI green on Windows x64 and universal macOS; built-app smoke checks pass on Windows and on both Intel and Apple Silicon macOS runners; language switching reverses direction and persists after restart; UI works offline and respects reduced motion; a Mac baseline is recorded; macOS and Windows-in-Parallels visual checks are recorded; target-minimum OS checks are performed where available and any unavailable check remains explicit; no cashier features or business-data storage |
 | M1 | Server and database: new table design, migrations, Rust server inside Tauri, AES-GCM encryption with a key in Keychain/DPAPI, audit log, backups | 15 | Migration tests and backup restore tests pass |
 | M2 | Security: Argon2id, TOTP and recovery codes, hashed sessions, account lockout and rate limiting, roles and permissions per endpoint | 10 | Every endpoint tested with every role |
 | M3 | Maintenance: device intake, stages as a state machine, spare parts, technician and commission, customer approval, delivery with a code, warranty | 15 | Every stage transition tested |
@@ -50,9 +50,9 @@ These decisions are the initial direction, not final. Before each milestone we r
 M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 ← all features ; M10 ← M9
 
 ## M0 measurement definitions
-- **Startup:** measure from process start until the initial screen is interactive; record the first launch after a device boot and the average of 10 consecutive launches.
-- **Memory:** measure aggregate application and WebView process memory after 30 seconds idle; keep the provisional target below 200 MB and revisit it after the first baseline.
-- **Motion:** in a fixed scenario, target 95% of frames at or below 20 ms and no frame above 50 ms. Respect the OS reduce-motion setting.
+- **Startup:** measure from process start until the sidebar is rendered, fonts are loaded, the selected language and direction are applied, and the first input is accepted. Record the first launch after a device boot and the average of 10 consecutive launches.
+- **Memory:** record platform-specific quantities after 30 seconds idle. Windows uses private working set. macOS uses physical footprint measured by an external helper if process attribution proves reliable; otherwise document the metric as unavailable/manual. Do not compare these quantities directly. Keep 200 MB as a provisional goal until platform-specific budgets are reviewed.
+- **Motion:** record `requestAnimationFrame` callback intervals as an approximation, not as displayed-frame times. In the fixed scenario, target 95% at or below 20 ms and no callback interval above 50 ms. Respect OS reduce motion; use OS tracing before M3 or M4 if displayed-frame evidence is needed.
 - The release application exposes `--measure` and writes a JSON report. CI records results without failing on machine-sensitive performance thresholds.
 - The M0 baseline is recorded on the available Mac and is not evidence of performance on the reference shop device. Measure on a real Core i3 x64 device before M3 or M4.
 
@@ -67,9 +67,13 @@ M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 �
 
 ## Open items
 - [ ] Confirm the "Dukkana" trademark in the Egyptian trademark register.
+- [ ] Before M0 implementation, review the full Git history, GitHub Actions logs, and dependency licenses for secrets or unsuitable content; then make the repository public (review the exact visibility change at that time).
+- [ ] Before shops install Dukkana, decide whether Windows installation must work without internet; M0 uses the default WebView2 bootstrapper.
+- [ ] Before M0 closes, verify the declared Windows 10 22H2 and macOS 13.3 minimums on those OS versions if suitable machines are available; CI runners cannot prove these minimums.
 - [x] Prototype comparison (done: React + Tauri 2 was chosen over Flutter; details in ADR 0002).
 - [ ] Configure Parallels on Mac for M0 visual checks, and get a real x64 machine for performance measurements before M3 or M4.
 - [ ] After M0: a short spike of Tauri 2 mobile on Android (about 2 days, provisional) to prove build, runtime, and CI before any mobile feature starts.
 - [ ] Check M0 motion by eye on Windows and macOS; the earlier prototype motion was never checked with a screen recording.
 - [ ] `/setup-matt-pocock-skills` (tracker: GitHub Issues, labels, where the docs live).
 - [x] M0: run `/grill-with-docs`; agreed scope and acceptance criteria are tracked in [GitHub issue #5](https://github.com/majedsiefalnasr/dukkana/issues/5). Next: turn the agreed scope into a spec and vertical tickets.
+- [x] M0 primary-source research completed: [technical foundation findings and remaining questions](research/m0-technical-foundation.md).
