@@ -1,19 +1,14 @@
-import { useEffect } from 'react';
+import '@fontsource/cairo/arabic-400.css';
+import '@fontsource/cairo/arabic-500.css';
+import '@fontsource/cairo/arabic-600.css';
+import '@fontsource/cairo/arabic-700.css';
+import '@fontsource/cairo/latin-400.css';
+import '@fontsource/cairo/latin-500.css';
+import '@fontsource/cairo/latin-600.css';
+import '@fontsource/cairo/latin-700.css';
+import './index.css';
+import './lib/i18n';
 import { createRoot } from 'react-dom/client';
-import { invoke, isTauri } from '@tauri-apps/api/core';
-
-function App() {
-  useEffect(() => {
-    if (isTauri()) {
-      void invoke('shell_ready').catch(console.error);
-    }
-  }, []);
-
-  return (
-    <main>
-      <h1>Dukkana</h1>
-    </main>
-  );
-}
+import { App } from './App';
 
 createRoot(document.getElementById('root')!).render(<App />);
