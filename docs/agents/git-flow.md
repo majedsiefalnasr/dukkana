@@ -1,51 +1,51 @@
 # Git Flow
 
-المشروع بيتبع Git Flow. أي شغل جديد بيتعمل من `develop`، ومفيش تعديل مباشر على `main` أو `develop`.
+The project follows Git Flow. All new work starts from `develop`. Nothing is committed directly to `main` or `develop`.
 
-## الفروع
+## Branches
 
-| الفرع | الغرض | بيتفرع من | بيتدمج في |
+| Branch | Purpose | Branched from | Merged into |
 |---|---|---|---|
-| `main` | الإصدارات المنشورة فقط، كل إصدار عليه tag | - | - |
-| `develop` | التكامل: آخر حاجة اتعتمدت ومستنية الإصدار الجاي | - | - |
-| `feature/<ticket>-<slug>` | ميزة أو مرحلة جديدة | `develop` | `develop` |
-| `bugfix/<ticket>-<slug>` | إصلاح عيب في `develop` | `develop` | `develop` |
-| `release/<version>` | تجهيز إصدار (تثبيت، تعديلات صغيرة، اختبار شامل) | `develop` | `main` ثم `develop` |
-| `hotfix/<version>-<slug>` | إصلاح عاجل على إصدار منشور | `main` | `main` ثم `develop` |
+| `main` | Published releases only; each release has a tag | - | - |
+| `develop` | Integration: the latest approved work, waiting for the next release | - | - |
+| `feature/<ticket>-<slug>` | A new feature or stage | `develop` | `develop` |
+| `bugfix/<ticket>-<slug>` | A fix for a defect in `develop` | `develop` | `develop` |
+| `release/<version>` | Release preparation (stabilization, small fixes, full testing) | `develop` | `main`, then `develop` |
+| `hotfix/<version>-<slug>` | An urgent fix to a published release | `main` | `main`, then `develop` |
 
-- أمثلة: `feature/12-m0-foundation`، `feature/m3-ticket-stages`، `bugfix/31-login-lockout`، `release/1.0.0`، `hotfix/1.0.1-otp-crash`.
-- كل milestone من `docs/PLAN.md` بيتقسم لـ features أصغر، وكل feature فرع خاص بيها.
+- Examples: `feature/12-m0-foundation`, `feature/m3-ticket-stages`, `bugfix/31-login-lockout`, `release/1.0.0`, `hotfix/1.0.1-otp-crash`.
+- Each milestone in `docs/PLAN.md` is split into smaller features, and each feature gets its own branch.
 
-## قبل ما تبدأ فرع جديد
+## Before starting a new branch
 
 1. `git fetch origin`
 2. `git switch develop && git pull --ff-only`
 3. `git switch -c feature/<ticket>-<slug>`
 
-لو الشجرة فيها تغييرات غير متحفظة أو `develop` مش بيتحدث بـ fast-forward، نوقف ونسأل قبل أي stash أو merge أو reset.
+If the working tree has uncommitted changes that are not ours, or `develop` cannot fast-forward, stop and ask before any stash, merge, or reset.
 
-## الـ Pull Requests
+## Pull Requests
 
-- `feature/*` و`bugfix/*` → PR إلى `develop`.
-- `release/*` و`hotfix/*` → PR إلى `main`، وبعد الدمج يتعمل merge لـ `main` في `develop` كمان.
-- الـ PR لازم يتوصف بالـ footer المعتمد من `CLAUDE.md`، وأي PR بيتعمل بـ `/pr`.
-- الدمج بـ squash أو merge commit حسب ما يتفق، والفرع بيتمسح بعد الدمج.
+- `feature/*` and `bugfix/*` open a PR into `develop`.
+- `release/*` and `hotfix/*` open a PR into `main`. After that merge, `main` is also merged back into `develop`.
+- The PR must end with the co-draft footer defined in `CLAUDE.md`. Open PRs with `/pr`.
+- Merge with squash or a merge commit, as agreed. The branch is deleted after merging.
 
-## الـ commits
+## Commits
 
-- Conventional Commits: `type(scope): imperative summary`، بحد أقصى 72 حرف، من غير نقطة في الآخر.
-- commit واحد لكل تغيير منطقي.
-- آخر الـ commit: سطر `Co-Authored-By: Majed Sief Alnasr <majedsiefalnasr@users.noreply.github.com>`.
-- ممنوع commit أي أسرار أو `.env` أو بيانات عملاء.
+- Conventional Commits: `type(scope): imperative summary`, 72 characters or fewer, no trailing period.
+- One commit per logical change.
+- End every commit message with the line `Co-Authored-By: Majed Sief Alnasr <majedsiefalnasr@users.noreply.github.com>`.
+- Never commit secrets, `.env` files, or customer data.
 
-## الإصدارات
+## Releases
 
-- كل إصدار على `main` عليه tag بصيغة `vX.Y.Z`.
-- الـ release branch بيتقفل بعد الدمج في `main` وفي `develop`.
-- الإصدار بيتسجل في CHANGELOG (هيتضاف في M0).
+- Every release on `main` gets a tag in the form `vX.Y.Z`.
+- A release branch is closed after it merges into both `main` and `develop`.
+- Each release is recorded in the CHANGELOG (added in M0).
 
-## قواعد عامة
+## General rules
 
-- الاختبارات المحلية: الاختبارات المتأثرة بالتغيير بس أثناء الشغل العادي.
-- الاختبارات الكاملة: قبل فتح PR على `main` أو عند الإصدار.
-- أي تغيير على الـ CI أو الفروع المحمية أو إعدادات الـ repo، نسأل المالك قبل ما نعمله.
+- Local tests: only the tests affected by the change, during normal work.
+- Full test suite: before opening a PR into `main`, or at release time.
+- Any change to the CI, protected branches, or repo settings is approved by the owner before we make it.

@@ -1,68 +1,66 @@
-# دكانة (Dukkana): خطة المشروع
+# Dukkana: Project Plan
 
-## الأساس
-- **الاسم:** دكانة (Dukkana)، تطبيق عام لإدارة المحلات (كاشير، مخزون، خزنة، صيانة، تقارير). مش مقصور على الصيانة.
-- **الترخيص:** Apache 2.0، عام بعد M10. الـ repo خاص (private) لحد ذلك.
-- **Clean room:** الكود يتكتب من الصفر. مفيش نسخ من المشروع الأصلي `Ahshika/FixTrack` (مش عليه ترخيص). الأفكار فقط.
-- **الأسرار:** بيانات العملاء والصور والرقم القومي والإعدادات خارج الـ repo. `.gitignore` قوي وفحص أسرار قبل كل push. أي مفتاح Firebase أو تشفير يتحط كـ placeholder.
+## Foundation
+- **Name:** Dukkana (دكانة), a general shop-management app (point of sale, inventory, cash box, maintenance, reports). Not limited to maintenance.
+- **License:** Apache 2.0, public after M10. The repo stays private until then.
+- **Clean room:** code is written from scratch. Nothing is copied from the original project `Ahshika/FixTrack` (it has no license for reuse). Ideas only.
+- **Secrets:** customer data, images, national IDs, and settings stay outside the repo. A strict `.gitignore` and a secret scan run before every push. Any Firebase or encryption key is stored as a placeholder.
 
-## القرارات المبدئية
-القرارات دي اتجاه عام مبدئي. قبل كل milestone هنشغّل `/grill-with-docs` ونتناقش في نطاقه وقراراته ومعيار إنجازه؛ وبعدها نحدّث الخطة ونحوّل المتفق عليه لـ spec وtickets. اعتماد الاتجاه العام مش معناه إن تفاصيل milestones اتحسمت.
+## Provisional decisions
+These decisions are the initial direction, not final. Before each milestone we run `/grill-with-docs`, discuss its scope, decisions, and acceptance criteria, then update this plan and turn the agreed scope into specs and tickets. Accepting the direction does not mean the details of each milestone are settled.
 
-| الموضوع | القرار المبدئي | السبب |
+| Topic | Provisional decision | Reason |
 |---|---|---|
-| السيرفر | كمبيوتر المحل (Mac أو Windows) | التطبيق يشغّل السيرفر، والموبايلات تتصل على نفس الواي فاي |
-| لغة السيرفر | Rust داخل Tauri (بدون runtime إضافي) | حجم أصغر وأداء أحسن، ومكتبات التشفير والـ SQLite ناضجة (ADR 0002) |
-| الموبايل | Android فقط حتى M9 | iOS يحتاج Mac وحساب Apple، يتضاف لو فيه طلب |
-| المنصات | Windows x64، macOS universal (Intel وApple Silicon) من أول يوم، ثم Android، ثم iOS لاحقاً | كود واحد عبر Tauri 2، والبناء لـ Windows وmacOS يتم في CI |
-| الفروع (M8) | بعد الإصدار الأول (v2) | التزامن بين الفروع أصعب جزء |
-| المصادقة | TOTP أولاً مع كودات استرجاع، Passkey لما يبقى فيه دومين HTTPS | Passkey يحتاج HTTPS ودومين |
-| صفحة تتبع العميل | على دومين خاص، ونبدأ بالشبكة المحلية | مفيش اعتماد على Firebase |
-| التوقيع | Apple Developer وWindows Code Signing في M9 | تكلفة، تتقرر قبلها |
-| الاشتراكات | مؤجلة | المشروع مفتوح المصدر |
-| الواجهة | React + TypeScript + shadcn/ui + motion داخل Tauri 2 (بدل Flutter) | شكل وأداء أحسن في المقارنة، حركة مكتوبة بـ motion، ودعم RTL للعربي (ADR 0002) |
-| التشفير | SQLite + AES-GCM للحقول الحساسة، المفتاح في Keychain (mac) / DPAPI (Windows) | أبسط للبداية، وSQLCipher يتقيّم في M10 |
-| الأداء (معيار قبول) | جهاز مرجعي Core i3 و4–8 GB RAM؛ 60 إطار/ثانية بدون تقطيع؛ فتح التطبيق أقل من ثانيتين؛ الذاكرة أقل من 200 MB | أرقام تتعدل بعد أول قياس، والقياس يتعمل على x64 بس |
-| قواعد الحركة | `transform` و`opacity` بس، احترام إعداد "تقليل الحركة"، تجربة كل حركة على WebView2 (Windows) وWebKit (mac) | الاتنين بيعرضوا الصفحة بشكل مختلف شوية |
-| بيئة تجربة Windows | Parallels على Mac للفحص البصري، والبناء على CI؛ القياس على جهاز x64 حقيقي | VM على Apple Silicon بيشغّل Windows ARM، ينفع للفحص البصري مش لقياس أداء x64 |
-| منهجية التطوير | Matt Pocock skills (grill-with-docs ← to-spec ← to-tickets ← tdd ← code-review ← pr ← retro) | تقسيم واضح لـ tickets رأسية |
+| Server | The shop computer (Mac or Windows). The app runs the server, and phones connect over the same Wi-Fi | Keeps data local |
+| Server language | Rust inside Tauri (no extra runtime) | Smaller size, better performance, mature crypto and SQLite libraries (ADR 0002) |
+| Mobile | Android only until M9 | iOS needs a Mac and an Apple account; added if requested |
+| Platforms | Windows x64 and macOS universal (Intel and Apple Silicon) from day one, then Android, then iOS later | One codebase via Tauri 2; Windows and macOS builds run in CI |
+| Branches (M8) | After the first release (v2) | Syncing between branches is the hardest part |
+| Authentication | TOTP first with recovery codes; Passkey once an HTTPS domain exists | Passkey requires HTTPS and a domain |
+| Customer tracking page | On a dedicated domain; start with the local network | No dependency on Firebase |
+| Signing | Apple Developer and Windows Code Signing in M9 | Cost; decided before then |
+| Subscriptions | Postponed | The project is open source |
+| UI | React + TypeScript + shadcn/ui + motion inside Tauri 2 (replaces Flutter) | Better look and performance in the comparison, motion written with `motion`, RTL Arabic support (ADR 0002) |
+| Storage | SQLite + AES-GCM for sensitive fields; key in Keychain (macOS) / DPAPI (Windows) | Simplest start; SQLCipher evaluated in M10 |
+| Performance (acceptance) | Reference device: Core i3 with 4 to 8 GB RAM; 60 frames per second without jank; app opens in under 2 seconds; memory under 200 MB | Numbers change after the first measurement; measurements run on x64 only |
+| Motion rules | Animate only `transform` and `opacity`; respect the OS "reduce motion" setting; test every motion on WebView2 (Windows) and WebKit (macOS) | The two engines render pages slightly differently |
+| Windows test environment | Parallels on Mac for visual checks, builds in CI; performance measured on real x64 hardware | An Apple Silicon VM runs Windows ARM, which is fine for visual checks but not x64 performance |
+| Development method | Matt Pocock skills (grill-with-docs, then to-spec, to-tickets, tdd, code-review, pr, retro) | Clear vertical tickets |
 
-## الـ Milestones
-| # | المرحلة | أيام العمل التقريبية | معيار الإنجاز |
+## Milestones
+| # | Stage | Estimated working days | Acceptance criteria |
 |---|---|---|---|
-| M0 | أساس تقني فقط: repo، ترخيص، ADR، CI (typecheck/test/build لـ Windows x64 وmacOS universal)، هيكل Tauri فاضي بشاشة RTL، عربي/إنجليزي، وأداة قياس أداء | 8 (تقدير مبدئي) | CI أخضر على Windows وmacOS، والقياس متسجل؛ من غير features كاشير أو تخزين بيانات |
-| M1 | السيرفر وقاعدة البيانات: تصميم جداول جديد، migrations، سيرفر Rust داخل Tauri، تشفير AES-GCM بمفتاح في Keychain/DPAPI، سجل تدقيق، نسخ احتياطي | 15 | اختبار migrations واسترجاع نسخة احتياطية |
-| M2 | الأمان: Argon2id، TOTP وكودات استرجاع، جلسات بـ hash، قفل الحساب وRate limiting، الأدوار وصلاحيات كل endpoint | 10 | اختبار كل endpoint مع كل دور |
-| M3 | الصيانة: استلام الجهاز، مراحل كـ state machine، قطع الغيار، الفني والعمولة، موافقة العميل، التسليم برمز، الضمان | 15 | اختبار كل انتقال مرحلة |
-| M4 | الكاشير والمخزون: الأصناف والباركود، IMEI، حركات المخزون، الموردين والمشتريات، البيع والمرتجع والآجل | 25 | حسابات بالقروش بدون أخطاء كسور |
-| M5 | الخزنة والمحافظ: الوردية، المصروفات، إغلاق اليوم والفروقات، المحافظ والعمولات | 12 | مجموع الدرج يطابق الحركات |
-| M6 | العملاء والرسائل: ملف العميل والرصيد، واتساب بـ `wa.me`، SMS على Android، تذكيرات بدون تكرار | 8 | الرسالة مش بتتبعت مرتين |
-| M7 | التقارير: لوحة المالك، تقارير المبيعات والصيانة والأرباح، تصدير Excel وPDF، استيراد من Excel | 10 | مقارنة بحساب يدوي |
-| M9 | تجهيز الإصدار: تطبيقات Win/Mac/Android، توقيع، installer، تحديثات تلقائية | 10 | تثبيت نظيف بدون تحذيرات |
-| M10 | التقوية والإطلاق: مراجعة أمان، فحص ثغرات، اختبار ضغط، استرجاع نسخ، مراجعة قانون حماية البيانات (151 لسنة 2020)، تشغيل تجريبي أسبوعين | 8 | تقرير أمان بدون مشاكل عالية، ومحل تجريبي شغال |
-| M8 | الفروع (v2) | 20 | اختبار التزامن والتعارضات |
+| M0 | Technical foundation only: repo, license, ADR, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL screen, Arabic/English setup, and a performance measurement tool | 8 (provisional) | CI green on Windows and macOS, and measurements recorded; no cashier features and no business data storage |
+| M1 | Server and database: new table design, migrations, Rust server inside Tauri, AES-GCM encryption with a key in Keychain/DPAPI, audit log, backups | 15 | Migration tests and backup restore tests pass |
+| M2 | Security: Argon2id, TOTP and recovery codes, hashed sessions, account lockout and rate limiting, roles and permissions per endpoint | 10 | Every endpoint tested with every role |
+| M3 | Maintenance: device intake, stages as a state machine, spare parts, technician and commission, customer approval, delivery with a code, warranty | 15 | Every stage transition tested |
+| M4 | Cashier and inventory: items and barcodes, IMEI, stock movements, suppliers and purchases, sales, returns, credit sales | 25 | Calculations in piasters (no rounding errors) |
+| M5 | Cash box and wallets: shifts, expenses, end-of-day close and discrepancies, wallets and commissions | 12 | Drawer total matches the movements |
+| M6 | Customers and messaging: customer profile and balance, WhatsApp via `wa.me`, SMS on Android, reminders without duplicates | 8 | No message is sent twice |
+| M7 | Reports: owner dashboard, sales, maintenance, and profit reports, Excel and PDF export, Excel import | 10 | Matches a manual calculation |
+| M9 | Release preparation: Win/Mac/Android apps, signing, installer, automatic updates | 10 | Clean install with no warnings |
+| M10 | Hardening and launch: security review, vulnerability scan, load test, restore tests, data protection law review (Law 151 of 2020), two-week pilot | 8 | Security report with no high-severity issues, and a working pilot shop |
+| M8 | Branches (v2) | 20 | Sync and conflict tests |
 
-**الإجمالي v1:** الرقم الحالي مبدئي ومبني على تقديرات قديمة؛ مش baseline معتمد للـ stack الجديد. نعيد تقدير كل المراحل بعد M0، بعد ما يبقى عندنا قياس فعلي.
+**Total v1 estimate:** the current number is provisional and based on older estimates. It is not an approved baseline for the new stack. We re-estimate every stage after M0, once we have real measurements.
 
+## Dependency order
+M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 ← all features ; M10 ← M9
 
-## ترتيب الـ dependencies
-M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 ← كل الـ features ; M10 ← M9
+## Quality rules
+- Before each milestone, run `/grill-with-docs`, settle its scope, decisions, and acceptance criteria, then write the spec and tickets.
+- Do not start implementing a milestone until its spec and acceptance criteria are agreed.
+- Every change goes through a Pull Request and review before merging.
+- Every architectural decision is recorded as an ADR under `docs/adr/`.
+- Every stage ends with a report: what was tested, what was not covered, and the decisions made.
+- No real data in tests.
+- Tickets are vertical slices (tracer bullets), not horizontal layers.
 
-## قواعد الجودة
-- قبل كل milestone، نعمل `/grill-with-docs` ونحسم النطاق والقرارات ومعيار الإنجاز؛ بعدها نكتب spec وtickets.
-- ما نبدأش تنفيذ milestone قبل الاتفاق على spec ومعيار الإنجاز بتاعه.
-
-- كل تغيير عبر Pull Request ومراجعة قبل الدمج.
-- كل قرار معماري في ADR تحت `docs/adr/`.
-- كل مرحلة تنتهي بتقرير: إيه اتختبر، إيه ما اتغطاش، إيه القرارات.
-- مفيش بيانات حقيقية في الاختبارات.
-- الـ tickets رأسية (tracer bullets)، مش مراحل أفقية.
-
-## خطوات مفتوحة
-- [ ] التأكد من العلامة التجارية "دكانة" في السجل المصري.
-- [x] prototype مقارنة (تم: React + Tauri 2 اتفضّل على Flutter، التفاصيل في ADR 0002).
-- [ ] تجهيز Parallels على Mac للفحص البصري، وتوفير جهاز x64 حقيقي لقياس الأداء.
-- [ ] بعد M0: spike لـ Tauri 2 mobile على Android (حوالي يومين مبدئياً)، يثبت build/runtime وCI قبل بدء أي feature للموبايل.
-- [ ] إعادة فحص الحركة بالعين على Windows وmacOS (الـ prototype ما اتشافش بالفيديو).
-- [ ] `/setup-matt-pocock-skills` (tracker: GitHub Issues، labels، مكان الـ docs).
-- [ ] M0: تشغيل `/grill-with-docs`، ثم تحويل النطاق المتفق عليه لـ spec وtickets.
+## Open items
+- [ ] Confirm the "Dukkana" trademark in the Egyptian trademark register.
+- [x] Prototype comparison (done: React + Tauri 2 was chosen over Flutter; details in ADR 0002).
+- [ ] Set up Parallels on Mac for visual checks, and get a real x64 machine for performance measurements.
+- [ ] After M0: a short spike of Tauri 2 mobile on Android (about 2 days, provisional) to prove build, runtime, and CI before any mobile feature starts.
+- [ ] Check motion by eye on Windows and macOS (the prototype was never checked with a screen recording).
+- [ ] `/setup-matt-pocock-skills` (tracker: GitHub Issues, labels, where the docs live).
+- [ ] M0: run `/grill-with-docs`, then turn the agreed scope into a spec and tickets.
