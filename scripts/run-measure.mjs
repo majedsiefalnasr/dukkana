@@ -41,7 +41,12 @@ async function launch(directory) {
     let output = '';
     const startedAt = performance.now();
     const child = spawn(resolve(executable), args, { stdio: ['ignore', 'pipe', 'inherit'] });
-    const timer = setTimeout(() => child.kill('SIGKILL'), LAUNCH_LIMIT_MS + Number(values['idle-ms']));
+    const timeoutMs = LAUNCH_LIMIT_MS + Number(values['idle-ms']);
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      child.stdout.destroy();
+      fail(new Error(`Measurement launch timed out after ${timeoutMs} ms`));
+    }, timeoutMs);
     child.stdout.on('data', (chunk) => {
       const receivedAt = performance.now();
       output += chunk;
@@ -49,7 +54,11 @@ async function launch(directory) {
         readyAfterMs = receivedAt - startedAt;
       }
     });
-    child.on('error', fail);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      child.stdout.destroy();
+      fail(error);
+    });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
       if (code !== 0) fail(new Error(`The app exited with code ${code}, signal ${signal}`));

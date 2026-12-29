@@ -23,16 +23,16 @@ On macOS, pass the binary inside the bundle: `Dukkana.app/Contents/MacOS/dukkana
 
 Exit codes: `0` report written, `1` measurement failed (reason on stderr), `2` invalid flags.
 
-Keep the screen unlocked and the window visible. A webview that is not drawn gets no frames, so the app gives up after 60 seconds and exits with `1`.
+Keep the screen unlocked and the window visible. A webview that is not drawn may stop delivering frames. A missing frame times out after one second, and the native watchdog also bounds readiness and the scenario. Incomplete runs exit with `1`.
 
 ## What one run does
 
 1. Wait for readiness: the sidebar has a size, the Cairo files in use are loaded, a frame has been requested and delivered, the document has a supported language with its matching direction, and a first click on a navigation button has changed the view.
 2. Print `DUKKANA_MEASURE_READY` to stdout.
-3. Stay idle, then sample memory.
+3. Wait for the entrance transition to settle, then start a separate idle period and sample memory. Real interaction or visibility changes during the measurement invalidate the run.
 4. Run the motion scenario, write the report, exit.
 
-The first click is dispatched by the page. It proves the interface responds, not that the operating system's input path was exercised.
+The first click is dispatched by the page after verifying that the status button is inactive and its center is hit-testable. Readiness requires it to become active and the home button to become inactive. This proves the interface responds to synthetic input; the operating system input path is not exercised.
 
 ## Report, schema version 1
 
@@ -56,13 +56,13 @@ The first click is dispatched by the page. It proves the interface responds, not
 | `status` | `measured`, `unavailable`, or `manual` (reserved for a figure added by hand) |
 | `bytes` | Number when measured, otherwise `null` |
 | `reason` | `null` when measured, otherwise why there is no number |
-| `processCount` | Windows only: how many processes were summed |
+| `processCount` | Required for measured Windows samples: how many processes were summed (at least the app, browser and renderer) |
 | `idleMs`, `requiredIdleMs` | Actual idle time, and the required 30000 |
 | `idleRequirementMet` | `false` means the sample is not a 30-second baseline |
 
 The two metrics are different quantities. Do not compare them with each other.
 
-**Windows** sums `PrivateWorkingSetSize` ([`PROCESS_MEMORY_COUNTERS_EX2`](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2)) for the app and every process WebView2 lists for its environment, which excludes its crash handler. `PrivateUsage` is not used: it is committed memory, not the working set. The field needs Windows 10 22H2 or Windows 11 22H2 with the September 2023 update. If any process cannot be read, the status is `unavailable` instead of a partial sum. Close other Dukkana windows first, because they share the same WebView2 processes.
+**Windows** sums `PrivateWorkingSetSize` ([`PROCESS_MEMORY_COUNTERS_EX2`](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2)) for the app and every process WebView2 lists for its environment, which excludes its crash handler. `PrivateUsage` is not used: it is committed memory, not the working set. The field needs Windows 10 22H2 or Windows 11 22H2 with the September 2023 update. If the process list is empty, lacks a browser or renderer, includes invalid IDs, or any process cannot be read, the status is `unavailable` instead of a partial sum. Close other Dukkana windows first, because they share the same WebView2 processes.
 
 **macOS** always reports `unavailable`. Checked on macOS 27.3 (arm64) on 2026-12-29:
 
@@ -91,11 +91,11 @@ The scenario `shell-view-toggle-v1` changes the shell view 20 times, 300 ms apar
 | `reduceMotion` | Whether the system asked for reduced motion |
 | `visibleThroughout` | `false` means the page was hidden at some point, so the values are not usable |
 
-An interval is the time between two callbacks being run, read from `performance.now()`. It includes scheduling delay, so it can exceed 20 ms without a dropped frame. In headless Chromium on the development Mac, about 85% of intervals were at or below 20 ms while the browser's own frame timestamps showed 100%. Read a missed target as a reason to look closer, not as proof of visible jank. The target also assumes a display of at least 60 Hz.
+Recording starts in a delivered animation callback before the first toggle. An interval is the time between two callbacks being run, read from `performance.now()`. If the closing callback does not arrive within one second, the measurement fails without inventing an interval. It includes scheduling delay, so it can exceed 20 ms without a dropped frame. In headless Chromium on the development Mac, about 85% of intervals were at or below 20 ms while the browser's own frame timestamps showed 100%. Read a missed target as a reason to look closer, not as proof of visible jank. The target also assumes a display of at least 60 Hz.
 
 ## Runner result
 
-`scripts/run-measure.mjs` times each launch from just before the process is created until it reads the readiness signal. It fails on a missing or mislabelled field, never on a slow result.
+`scripts/run-measure.mjs` times each launch from just before the process is created until it reads the readiness signal. It fails on missing, mislabelled or internally inconsistent fields, and rejects a timed-out launch while closing its own pipe and terminating only its child process. Slow but consistent reports remain valid.
 
 | Field | Value |
 |---|---|

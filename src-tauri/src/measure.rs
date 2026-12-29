@@ -127,10 +127,11 @@ pub fn measure_idle_memory(
 ) -> Result<(), String> {
     let options = measurement.options.as_ref().ok_or("not measuring")?;
     let ready_at = measurement.progress.lock().unwrap().ready_at;
-    let ready_at = ready_at.ok_or("the shell has not reported readiness")?;
+    ready_at.ok_or("the shell has not reported readiness")?;
 
-    thread::sleep(options.idle.saturating_sub(ready_at.elapsed()));
-    let idle = ready_at.elapsed();
+    let idle_started_at = Instant::now();
+    thread::sleep(options.idle);
+    let idle = idle_started_at.elapsed();
     let mut memory = sample_memory(&window);
     memory["idleMs"] = json!(idle.as_millis() as u64);
     memory["requiredIdleMs"] = json!(REQUIRED_IDLE.as_millis() as u64);
@@ -253,7 +254,8 @@ mod windows_memory {
 
     use tauri::WebviewWindow;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Environment, ICoreWebView2Environment8,
+        ICoreWebView2Environment, ICoreWebView2Environment8, COREWEBVIEW2_PROCESS_KIND_BROWSER,
+        COREWEBVIEW2_PROCESS_KIND_RENDERER,
     };
     use windows::{
         core::{Interface, Owned},
@@ -278,6 +280,12 @@ mod windows_memory {
             .recv()
             .map_err(|error| format!("could not reach the webview: {error}"))?
             .map_err(|error| format!("could not list the WebView2 processes: {error}"))?;
+        if process_ids.is_empty()
+            || process_ids.contains(&0)
+            || process_ids.contains(&std::process::id())
+        {
+            return Err("WebView2 did not provide a complete helper process list".into());
+        }
         process_ids.insert(std::process::id());
 
         let mut bytes = 0;
@@ -292,6 +300,8 @@ mod windows_memory {
     ) -> windows::core::Result<BTreeSet<u32>> {
         let environment: ICoreWebView2Environment8 = environment.cast()?;
         let mut process_ids = BTreeSet::new();
+        let mut has_browser = false;
+        let mut has_renderer = false;
         // SAFETY: `with_webview` runs this on the thread that owns the COM objects, and every
         // out pointer refers to a live local.
         unsafe {
@@ -300,11 +310,20 @@ mod windows_memory {
             processes.Count(&mut count)?;
             for index in 0..count {
                 let mut process_id = 0;
-                processes
-                    .GetValueAtIndex(index)?
-                    .ProcessId(&mut process_id)?;
-                process_ids.insert(process_id as u32);
+                let info = processes.GetValueAtIndex(index)?;
+                info.ProcessId(&mut process_id)?;
+                let mut kind = Default::default();
+                info.Kind(&mut kind)?;
+                has_browser |= kind == COREWEBVIEW2_PROCESS_KIND_BROWSER;
+                has_renderer |= kind == COREWEBVIEW2_PROCESS_KIND_RENDERER;
+                if process_id <= 0 || !process_ids.insert(process_id as u32) {
+                    return Ok(BTreeSet::new());
+                }
             }
+        }
+        if !has_browser || !has_renderer {
+            // The environment must contain the browser and a renderer for this visible view.
+            process_ids.clear();
         }
         Ok(process_ids)
     }

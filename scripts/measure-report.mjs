@@ -5,7 +5,6 @@ const MEMORY_METRICS = { windows: 'private_working_set', macos: 'physical_footpr
 
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
 const isAmount = (value) => Number.isFinite(value) && value >= 0;
-const isAmountOrNull = (value) => value === null || isAmount(value);
 const isBoolean = (value) => typeof value === 'boolean';
 const isTimestamp = (value) =>
   isText(value) && /^\d{4}-\d{2}-\d{2}T.*Z$/.test(value) && !Number.isNaN(Date.parse(value));
@@ -22,7 +21,7 @@ export function validateReport(report) {
 
   check('schemaVersion', report?.schemaVersion === 1);
   check('appVersion', isText(report?.appVersion));
-  check('platform', Object.hasOwn(MEMORY_METRICS, report?.platform ?? ''));
+  check('platform', ['windows', 'macos'].includes(report?.platform));
   check('architecture', ['x86_64', 'aarch64'].includes(report?.architecture));
   check('osVersion', isText(report?.osVersion));
   check('timestamp', isTimestamp(report?.timestamp));
@@ -32,7 +31,8 @@ export function validateReport(report) {
   check('startup.measuredFrom', report?.startup?.measuredFrom === 'app_main');
 
   check('memory.metric', isText(memory?.metric) && memory.metric === MEMORY_METRICS[report.platform]);
-  check('memory.status', ['measured', 'unavailable', 'manual'].includes(memory?.status));
+  check('memory.status', ['measured', 'unavailable', 'manual'].includes(memory?.status) && (!measured || report?.platform === 'windows'));
+  if (measured) check('memory.processCount', Number.isInteger(memory.processCount) && memory.processCount >= 3);
   check('memory.bytes', measured ? isAmount(memory.bytes) && memory.bytes > 0 : memory?.bytes === null);
   check('memory.reason', measured ? memory.reason === null : isText(memory?.reason));
   check('memory.idleMs', isAmount(memory?.idleMs));
@@ -44,7 +44,7 @@ export function validateReport(report) {
   check('motion.isDisplayedFrameTime', motion?.isDisplayedFrameTime === false);
   check('motion.note', isText(motion?.note));
   check('motion.count', Number.isInteger(motion?.count) && motion.count >= 0);
-  check('motion.discardedCount', Number.isInteger(motion?.discardedCount));
+  check('motion.discardedCount', Number.isInteger(motion?.discardedCount) && motion.discardedCount >= 0);
   for (const field of [
     'shareAtOrBelow20Ms',
     'maxIntervalMs',
@@ -52,9 +52,10 @@ export function validateReport(report) {
     'p95IntervalMs',
     'p99IntervalMs',
   ]) {
-    check(`motion.${field}`, isAmountOrNull(motion?.[field]));
+    check(`motion.${field}`, motion?.count === 0 ? motion[field] === null : isAmount(motion?.[field]));
   }
-  check('motion.targetMet', isBoolean(motion?.targetMet));
+  check('motion.shareAtOrBelow20Ms', motion?.count === 0 || motion?.shareAtOrBelow20Ms <= 1);
+  check('motion.targetMet', isBoolean(motion?.targetMet) && motion.targetMet === (motion.count > 0 && motion.shareAtOrBelow20Ms >= 0.95 && motion.maxIntervalMs <= 50));
   check('motion.reduceMotion', isBoolean(motion?.reduceMotion));
   check('motion.visibleThroughout', isBoolean(motion?.visibleThroughout));
 

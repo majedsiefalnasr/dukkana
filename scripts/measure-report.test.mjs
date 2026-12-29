@@ -101,6 +101,23 @@ describe('validateReport', () => {
     expect(validateReport(report).join('\n')).toContain('motion.scenario');
   });
 
+  it('rejects inconsistent reports', () => {
+    const { memory, motion } = windowsReport();
+    for (const [overrides, field] of [
+      [{ platform: ['windows'] }, 'platform'],
+      [{ memory: { ...memory, processCount: undefined } }, 'memory.processCount'],
+      [{ memory: { ...memory, processCount: 2 } }, 'memory.processCount'],
+      [{ platform: 'macos', memory: { ...memory, metric: 'physical_footprint' } }, 'memory.status'],
+      [{ motion: { ...motion, count: 0 } }, 'motion.targetMet'],
+      [{ motion: { ...motion, shareAtOrBelow20Ms: 1.1 } }, 'motion.shareAtOrBelow20Ms'],
+      [{ motion: { ...motion, maxIntervalMs: null } }, 'motion.maxIntervalMs'],
+      [{ motion: { ...motion, maxIntervalMs: 51 } }, 'motion.targetMet'],
+      [{ motion: { ...motion, discardedCount: -1 } }, 'motion.discardedCount'],
+    ]) {
+      expect(validateReport(windowsReport(overrides)).join('\n')).toContain(field);
+    }
+  });
+
   it('accepts slow results because it does not enforce performance', () => {
     const { motion } = windowsReport();
     const report = windowsReport({
