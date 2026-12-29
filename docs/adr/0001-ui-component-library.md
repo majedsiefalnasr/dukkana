@@ -9,7 +9,7 @@ Dukkana needs a shadcn-style component set for Flutter with right-to-left (RTL) 
 - `shadcn_flutter` 0.0.55 (pub.dev). Requires Dart >=3.13.0 and Flutter >=3.47.0.
 - `forui` 0.28.1 (pub.dev). Requires Dart >=3.14.0 and Flutter >=3.50.0.
 
-Both prototypes live in `prototype/` and are not part of the production code.
+The Flutter and React prototype files were kept outside production code on the deleted local branch `feature/ui-prototype`. Their commits remain available by SHA as noted in ADR 0002; the working `prototype/` directory has been moved to the local Trash.
 
 ## Evidence gathered (2026-12-29)
 
@@ -48,14 +48,14 @@ Added `prototype/react/` (Vite, React 19, TypeScript, Tailwind v4, shadcn/ui rad
 - Motion (list stagger, animated total, tab indicator slide, press scale) is implemented but only checked by code and static screenshots, not by recording animation frames.
 - Added Tauri 2 under `prototype/react/src-tauri/`; Rust 1.101.0 is installed. `pnpm tauri build --debug --bundles app` and `pnpm tauri build --bundles app` both pass on macOS; the release `.app` bundle is about 9.98 MiB.
 - The first debug run exposed the cashier UI in Tauri's accessibility tree, but switching to stock left the content empty. Removed the tab-level `AnimatePresence` exit wait and set Vite `base: './'` for packaged asset paths.
-- Latest release runtime verification is still pending: the Mac locked during the final launch attempt. No Android/Capacitor setup yet.
+- Runtime was verified on macOS through Tauri's accessibility tree for both cashier and stock screens. A standalone app screenshot was not captured, and motion was not frame-recorded. Android runtime remains unverified.
 
 Visual result: the React prototype looks more finished than the Flutter ones at the same effort level. Caveat: the comparison is unequal in one way. The Flutter prototypes were built quickly without a design pass, and the React one used shadcn defaults, which are a known strong baseline.
 
 ## Recommendation
 
-Not decided. Owner approved the React option as the next comparison (2026-12-29). Recommended direction, pending owner decision: React + Tauri (desktop) + Capacitor (Android), because the owner comes from React and the AI-written code and motion library are strongest there. Flutter remains viable if its UI can be brought to the same level.
+This recommendation is superseded by ADR 0002. The owner selected React + TypeScript + shadcn/ui + `motion` inside Tauri 2 as the initial project direction. Tauri 2 mobile will be evaluated in a post-M0 Android spike; Capacitor is not the current plan.
 
 ## Decision
 
-Pending owner decision.
+See ADR 0002. Milestone-level details remain provisional and are revisited through `/grill-with-docs` before each milestone.
