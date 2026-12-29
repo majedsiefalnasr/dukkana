@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { locale as getTauriOsLocale } from '@tauri-apps/plugin-os';
 import { load, type Store } from '@tauri-apps/plugin-store';
-import { resolveLocale, type AppLocale, type ResolvedLocale } from './locale';
+import { parseStoredLocale, resolveLocale, type AppLocale, type ResolvedLocale } from './locale';
 
 export const LOCALE_STORE_FILE = 'preferences.json';
 export const LOCALE_STORE_KEY = 'locale';
@@ -34,6 +34,11 @@ async function getStoreForWrite(): Promise<Store> {
   }
 }
 
+// The OS error code is stable; the message before it is localized on Windows.
+function isMissingFileError(error: unknown): boolean {
+  return /\(os error [23]\)$/.test(String(error));
+}
+
 const defaultDeps: LocalePersistenceDeps = {
   async getOsLocale() {
     if (isTauri()) {
@@ -46,6 +51,12 @@ const defaultDeps: LocalePersistenceDeps = {
       return undefined;
     }
     const store = await getStoreForRead();
+    try {
+      // load() silently discards read and parse errors; reload() reports them.
+      await store.reload();
+    } catch (error) {
+      if (!isMissingFileError(error)) throw error;
+    }
     return store.get<unknown>(LOCALE_STORE_KEY);
   },
   async writeStoredLocale(locale: AppLocale) {
@@ -75,6 +86,9 @@ export async function loadInitialLocale(
 
   try {
     storedLocale = await deps.readStoredLocale();
+    if (storedLocale != null && parseStoredLocale(storedLocale) === null) {
+      deps.warn('Stored locale preference is not supported; treating as absent.', storedLocale);
+    }
   } catch (error) {
     deps.warn('Failed to read stored locale preference; treating as absent.', error);
   }

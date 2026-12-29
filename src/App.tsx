@@ -6,15 +6,15 @@ import { Button } from './components/ui/button';
 import { formatNumber } from './lib/format';
 import { applyDocumentLocale } from './lib/i18n';
 import { getDirection, type AppLocale } from './lib/locale';
-import { loadInitialLocale, persistLocalePreference } from './lib/locale-persistence';
+import { persistLocalePreference } from './lib/locale-persistence';
 import { getShellTransitionConfig } from './lib/motion';
 
 type ShellView = 'home' | 'status';
 
-export function App() {
+export function App({ initialLocale }: { initialLocale: AppLocale }) {
   const { t, i18n } = useTranslation();
   const prefersReducedMotion = useReducedMotion() ?? false;
-  const [locale, setLocale] = useState<AppLocale>('ar');
+  const [locale, setLocale] = useState<AppLocale>(initialLocale);
   const [activeView, setActiveView] = useState<ShellView>('home');
   const dir = getDirection(locale);
   const transitionConfig = getShellTransitionConfig(prefersReducedMotion, dir);
@@ -22,18 +22,7 @@ export function App() {
   useEffect(() => {
     let active = true;
 
-    async function bootstrap() {
-      try {
-        const resolved = await loadInitialLocale();
-        if (!active) return;
-        setLocale(resolved.locale);
-        applyDocumentLocale(resolved.locale);
-        await i18n.changeLanguage(resolved.locale);
-      } catch (error) {
-        console.warn('Shell locale bootstrap failed; using default Arabic.', error);
-        applyDocumentLocale('ar');
-      }
-
+    async function signalReady() {
       if (typeof document !== 'undefined' && 'fonts' in document) {
         try {
           await document.fonts.ready;
@@ -51,11 +40,11 @@ export function App() {
       }
     }
 
-    void bootstrap();
+    void signalReady();
     return () => {
       active = false;
     };
-  }, [i18n]);
+  }, []);
 
   function handleLocaleChange(nextLocale: AppLocale) {
     if (nextLocale === locale) return;
@@ -215,8 +204,7 @@ export function App() {
                   </dt>
                   <dd
                     data-testid="shell-number-sample"
-                    dir="ltr"
-                    className="mt-1 text-sm font-semibold text-start"
+                    className="mt-1 text-sm font-semibold"
                   >
                     {formatNumber(1234567890, locale)}
                   </dd>

@@ -7,8 +7,14 @@ import '@fontsource/cairo/latin-500.css';
 import '@fontsource/cairo/latin-600.css';
 import '@fontsource/cairo/latin-700.css';
 import './index.css';
-import './lib/i18n';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import i18n, { applyDocumentLocale } from './lib/i18n';
+import { loadInitialLocale } from './lib/locale-persistence';
 
-createRoot(document.getElementById('root')!).render(<App />);
+// Resolve the language before the first render so the shell never flips on launch.
+const { locale } = await loadInitialLocale();
+applyDocumentLocale(locale);
+await i18n.changeLanguage(locale);
+
+createRoot(document.getElementById('root')!).render(<App initialLocale={locale} />);

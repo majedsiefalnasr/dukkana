@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   LOCALE_STORE_KEY,
   loadInitialLocale,
@@ -60,6 +61,73 @@ describe('loadInitialLocale', () => {
       source: 'default',
     });
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Replies follow tauri-plugin-store 2.5.1: `load` discards read errors, only
+// `reload` reports them, and errors arrive as their display string.
+describe('loadInitialLocale through the Tauri plugins', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('isTauri', true);
+  });
+
+  afterEach(() => {
+    clearMocks();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function startWith(reload: () => void, stored?: unknown) {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockIPC((cmd) => {
+      if (cmd === 'plugin:os|locale') return 'en-US';
+      if (cmd === 'plugin:store|load') return 1;
+      if (cmd === 'plugin:store|reload') return reload();
+      if (cmd === 'plugin:store|get') return [stored ?? null, stored !== undefined];
+      throw new Error(`Unexpected command: ${cmd}`);
+    });
+    const { loadInitialLocale: start } = await import('./locale-persistence');
+    return { resolved: await start(), warn };
+  }
+
+  it('logs a corrupt store file and falls back to the OS locale', async () => {
+    const { resolved, warn } = await startWith(() => {
+      throw 'Failed to deserialize store. EOF while parsing a string at line 1 column 13';
+    });
+
+    expect(resolved).toEqual({ locale: 'en', dir: 'ltr', source: 'os' });
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs an unsupported stored value and falls back to the OS locale', async () => {
+    const { resolved, warn } = await startWith(() => {}, 42);
+
+    expect(resolved).toEqual({ locale: 'en', dir: 'ltr', source: 'os' });
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays quiet on first launch, when no store file exists', async () => {
+    for (const message of [
+      'No such file or directory (os error 2)',
+      'The system cannot find the path specified. (os error 3)',
+    ]) {
+      vi.resetModules();
+      const { resolved, warn } = await startWith(() => {
+        throw message;
+      });
+
+      expect(resolved).toEqual({ locale: 'en', dir: 'ltr', source: 'os' });
+      expect(warn).not.toHaveBeenCalled();
+    }
+  });
+
+  it('restores the saved choice over the OS locale', async () => {
+    const { resolved, warn } = await startWith(() => {}, 'ar');
+
+    expect(resolved).toEqual({ locale: 'ar', dir: 'rtl', source: 'stored' });
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
