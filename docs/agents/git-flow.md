@@ -29,7 +29,7 @@ If the working tree has uncommitted changes that are not ours, or `develop` cann
 - `feature/*` and `bugfix/*` open a PR into `develop`.
 - `release/*` and `hotfix/*` open a PR into `main`. After that merge, `main` is also merged back into `develop`.
 - The PR must end with the co-draft footer defined in `CLAUDE.md`. Open PRs with `/pr`.
-- Merge with squash or a merge commit, as agreed. The branch is deleted after merging.
+- Merge with a merge commit. Do not squash or rebase-merge. The branch is deleted after merging.
 
 ## Commits
 

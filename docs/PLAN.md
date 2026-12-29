@@ -2,7 +2,7 @@
 
 ## Foundation
 - **Name:** Dukkana (دكانة), a general shop-management app (point of sale, inventory, cash box, maintenance, reports). Not limited to maintenance.
-- **License:** Apache 2.0, public after M10. The repo stays private until then.
+- **License:** GNU Affero General Public License v3.0 (AGPL-3.0), pending M0 documentation and full-history secret review. AGPL-3.0 is an OSI-approved open-source license; third-party dependencies and code contributions must be reviewed for compatibility.
 - **Clean room:** code is written from scratch. Nothing is copied from the original project `Ahshika/FixTrack` (it has no license for reuse). Ideas only.
 - **Secrets:** customer data, images, national IDs, and settings stay outside the repo. A strict `.gitignore` and a secret scan run before every push. Any Firebase or encryption key is stored as a placeholder.
 
@@ -14,13 +14,15 @@ These decisions are the initial direction, not final. Before each milestone we r
 | Server | The shop computer (Mac or Windows). The app runs the server, and phones connect over the same Wi-Fi | Keeps data local |
 | Server language | Rust inside Tauri (no extra runtime) | Smaller size, better performance, mature crypto and SQLite libraries (ADR 0002) |
 | Mobile | Android only until M9 | iOS needs a Mac and an Apple account; added if requested |
-| Platforms | Windows x64 and macOS universal (Intel and Apple Silicon) from day one, then Android, then iOS later | One codebase via Tauri 2; Windows and macOS builds run in CI |
+| Platforms | Windows 10/11 x64 and macOS 13.3+ universal (Intel and Apple Silicon) from day one, then Android, then iOS later | One codebase via Tauri 2; Windows and macOS builds run in CI |
 | Branches (M8) | After the first release (v2) | Syncing between branches is the hardest part |
 | Authentication | TOTP first with recovery codes; Passkey once an HTTPS domain exists | Passkey requires HTTPS and a domain |
 | Customer tracking page | On a dedicated domain; start with the local network | No dependency on Firebase |
-| Signing | Apple Developer and Windows Code Signing in M9 | Cost; decided before then |
-| Subscriptions | Postponed | The project is open source |
+| Signing | Review Apple Developer and Windows code-signing options in M9; do not assume a free certificate is available | Paid options may not fit the budget, and free open-source signing programs have eligibility criteria and require acceptance |
+| Local and paid services | Local shop use and local-network features stay available without subscription limits; cloud backup and multi-branch sync may be paid services | Keep core shop operations usable locally while charging for ongoing hosted infrastructure. Cloud services, data protection, and licensing need a separate review before implementation |
 | UI | React + TypeScript + shadcn/ui + motion inside Tauri 2 (replaces Flutter) | Better look and performance in the comparison, motion written with `motion`, RTL Arabic support (ADR 0002) |
+| First-launch language | An English OS locale selects English; all other locales select Arabic. An explicit user selection is persisted and takes precedence on later launches. Use Latin digits in both locales. | Prioritize Arabic for the target market while making English Windows setups usable. Latin digits match common barcodes and device identifiers. |
+| Desktop application identifier | `io.github.majedsiefalnasr.dukkana` | Does not require owning a domain; set before M0 bundles and signing identities are created. |
 | Storage | SQLite + AES-GCM for sensitive fields; key in Keychain (macOS) / DPAPI (Windows) | Simplest start; SQLCipher evaluated in M10 |
 | Performance (acceptance) | Reference device: Core i3 with 4 to 8 GB RAM; 60 frames per second without jank; app opens in under 2 seconds; memory under 200 MB | Numbers change after the first measurement; measurements run on x64 only |
 | Motion rules | Animate only `transform` and `opacity`; respect the OS "reduce motion" setting; test every motion on WebView2 (Windows) and WebKit (macOS) | The two engines render pages slightly differently |
@@ -30,7 +32,7 @@ These decisions are the initial direction, not final. Before each milestone we r
 ## Milestones
 | # | Stage | Estimated working days | Acceptance criteria |
 |---|---|---|---|
-| M0 | Technical foundation only: repo, license, ADR, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL screen, Arabic/English setup, and a performance measurement tool | 8 (provisional) | CI green on Windows and macOS, and measurements recorded; no cashier features and no business data storage |
+| M0 | Technical foundation only: repository foundation and AGPL-3.0 license, ADRs, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL-capable structure, OS-locale-based Arabic/English setup with persisted user choice, and a performance measurement tool | 8 (provisional) | CI green on Windows and macOS; built applications launch on both platforms; language switching reverses text direction and persists after restart; UI works offline and respects reduced motion; a baseline measurement is recorded on the available Mac; macOS and Windows-in-Parallels visual checks are recorded; no cashier features and no business-data storage |
 | M1 | Server and database: new table design, migrations, Rust server inside Tauri, AES-GCM encryption with a key in Keychain/DPAPI, audit log, backups | 15 | Migration tests and backup restore tests pass |
 | M2 | Security: Argon2id, TOTP and recovery codes, hashed sessions, account lockout and rate limiting, roles and permissions per endpoint | 10 | Every endpoint tested with every role |
 | M3 | Maintenance: device intake, stages as a state machine, spare parts, technician and commission, customer approval, delivery with a code, warranty | 15 | Every stage transition tested |
@@ -47,6 +49,13 @@ These decisions are the initial direction, not final. Before each milestone we r
 ## Dependency order
 M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 ← all features ; M10 ← M9
 
+## M0 measurement definitions
+- **Startup:** measure from process start until the initial screen is interactive; record the first launch after a device boot and the average of 10 consecutive launches.
+- **Memory:** measure aggregate application and WebView process memory after 30 seconds idle; keep the provisional target below 200 MB and revisit it after the first baseline.
+- **Motion:** in a fixed scenario, target 95% of frames at or below 20 ms and no frame above 50 ms. Respect the OS reduce-motion setting.
+- The release application exposes `--measure` and writes a JSON report. CI records results without failing on machine-sensitive performance thresholds.
+- The M0 baseline is recorded on the available Mac and is not evidence of performance on the reference shop device. Measure on a real Core i3 x64 device before M3 or M4.
+
 ## Quality rules
 - Before each milestone, run `/grill-with-docs`, settle its scope, decisions, and acceptance criteria, then write the spec and tickets.
 - Do not start implementing a milestone until its spec and acceptance criteria are agreed.
@@ -59,8 +68,8 @@ M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 �
 ## Open items
 - [ ] Confirm the "Dukkana" trademark in the Egyptian trademark register.
 - [x] Prototype comparison (done: React + Tauri 2 was chosen over Flutter; details in ADR 0002).
-- [ ] Set up Parallels on Mac for visual checks, and get a real x64 machine for performance measurements.
+- [ ] Configure Parallels on Mac for M0 visual checks, and get a real x64 machine for performance measurements before M3 or M4.
 - [ ] After M0: a short spike of Tauri 2 mobile on Android (about 2 days, provisional) to prove build, runtime, and CI before any mobile feature starts.
-- [ ] Check motion by eye on Windows and macOS (the prototype was never checked with a screen recording).
+- [ ] Check M0 motion by eye on Windows and macOS; the earlier prototype motion was never checked with a screen recording.
 - [ ] `/setup-matt-pocock-skills` (tracker: GitHub Issues, labels, where the docs live).
-- [ ] M0: run `/grill-with-docs`, then turn the agreed scope into a spec and tickets.
+- [x] M0: run `/grill-with-docs`; agreed scope and acceptance criteria are tracked in [GitHub issue #5](https://github.com/majedsiefalnasr/dukkana/issues/5). Next: turn the agreed scope into a spec and vertical tickets.

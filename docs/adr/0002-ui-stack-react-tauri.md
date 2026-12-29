@@ -1,6 +1,6 @@
 # ADR 0002: UI and app stack: React + Tauri 2, Rust server
 
-**Status:** Direction accepted for now (owner decision, 2026-12-29); details remain provisional and are revisited in `/grill-with-docs` before each milestone. Supersedes the UI framework part of ADR 0001.
+**Status:** Accepted initial direction (owner decision, 2026-12-29); implementation details remain provisional and are revisited in `/grill-with-docs` before each milestone. Supersedes the UI framework part of ADR 0001.
 
 ## Context
 
@@ -16,8 +16,12 @@ The prototype was built and checked on macOS only. Evidence and its limits are i
 4. **Database and encryption:** SQLite. Sensitive fields are encrypted with AES-GCM; the key is stored in Keychain (macOS) or DPAPI (Windows). SQLCipher is reviewed in M10.
 5. **Performance acceptance (to be measured, numbers can change after the first measurement):** reference device Core i3 with 4 to 8 GB RAM; 60 frames per second without jank; app opens in under 2 seconds; memory under 200 MB. Measurements run on x64 hardware only. An Apple Silicon VM running Windows is ARM64 and is not used for performance numbers.
 6. **Motion rules:** animate only `transform` and `opacity`; respect the OS "reduce motion" setting; check every motion on both WebView2 (Windows) and WebKit (macOS), since rendering differs.
-7. **M0 scope:** technical skeleton only: empty Tauri shell with RTL, Arabic/English setup, performance measurement tool, and CI for Windows x64 and macOS universal. No cashier feature or business-data storage. Android is validated in a short Tauri 2 mobile spike after M0, including build, runtime, and CI feasibility, before mobile features begin.
-8. **Planning process:** all decisions here are an initial direction. Before each milestone, run `/grill-with-docs` and discuss its scope, decisions, and acceptance criteria. Only then create that milestone's spec and tickets. Revisit these provisional choices when relevant.
+7. **M0 scope:** technical skeleton only: a React + TypeScript + Tauri 2 root application; an RTL-capable shell with sidebar, title, content area, and one transition; OS-locale-based Arabic/English setup with persisted user choice; a release measurement mode that writes JSON; and CI for Windows x64 and universal macOS, retaining build artifacts for seven days. M0 includes AGPL-3.0 licensing, repository basics, secret scanning before push and in CI, and security reporting. No cashier feature, subscriptions, database, or business-data storage. Android is validated in a short Tauri 2 mobile spike after M0, including build, runtime, and CI feasibility, before mobile features begin.
+8. **Initial locale and identifier:** English OS locale selects English; all other locales select Arabic. A user selection is persisted and takes precedence on later launches. Use Latin digits in both locales. The application identifier is `io.github.majedsiefalnasr.dukkana`.
+9. **Local and paid services:** local shop use and local-network features remain available without subscription limits. Cloud backup and multi-branch synchronization may be paid services. No subscription implementation is in M0; review licensing and data-protection implications before implementing cloud services.
+10. **Performance measurement:** startup is measured from process start until the initial screen is interactive, for the first launch after boot and the average of 10 consecutive launches. Memory covers aggregate application and WebView processes after 30 seconds idle, with a provisional target below 200 MB. Motion targets 95% of frames at or below 20 ms and no frame above 50 ms in a fixed scenario. The release app exposes `--measure` and writes JSON; CI records but does not gate on machine-sensitive thresholds. The M0 Mac baseline is not evidence for the reference shop computer; measure a real Core i3 x64 device before M3 or M4.
+11. **Platform and review targets:** Windows 10/11 x64 and macOS 13.3+ universal. M0 requires visual review on macOS and Windows in Parallels. Re-estimate remaining milestones after M0.
+12. **Planning process:** all decisions here are an initial direction. Before each milestone, run `/grill-with-docs` and discuss its scope, decisions, and acceptance criteria. Only then create that milestone's spec and tickets. Revisit these provisional choices when relevant.
 
 ## Consequences
 
