@@ -4,6 +4,7 @@ dist/
 coverage/
 /src-tauri/target/
 /src-tauri/gen/
+/measure-run.json
 
 # Environment and machine-local configuration
 .env
