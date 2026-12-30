@@ -2,7 +2,7 @@
 
 2026-12-30 · Source snapshot `35a3df0` · [Dependency review](../m0-dependency-review.md) · [ADR 0003](../adr/0003-license-and-service-boundary.md)
 
-**Neither gate is cleared.** The Windows evidence covers package contents, defaults and CI downloads, not a finished installer or executable. The public reporting form did not work in the check below. This is not legal advice or approval to publish.
+**Neither gate is cleared.** The retained [Windows CI artifact](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221) from `d1fa037` contains the release executable and NSIS installer. Without running the executable, `objdump -p` showed dynamic UCRT API imports and no `vcruntime` DLL import, consistent with the configured runtime but not proof of every static linker input's license. `bsdtar -tf` could not inspect the NSIS self-extracting installer, so its exact embedded payloads and notices remain unverified. The public reporting form returned 404 and the API did not provide an enabled boolean. This is not legal advice or approval to publish.
 
 ## WebView2 loader: exact binary, unverified source
 
@@ -58,6 +58,12 @@ z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(url).read()))
 print(lib == z.read('build/native/x64/WebView2LoaderStatic.lib'), hashlib.sha256(lib).hexdigest())
 PY
 # All three checksums passed; True and the loader hash above.
+# From the Windows artifact downloaded from run 52673016221 (head d1fa037):
+objdump -p <artifact-dir>/src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe | rg 'DLL Name:.*(api-ms-win-crt|VCRUNTIME)'
+# Output included api-ms-win-crt-* and no VCRUNTIME DLL import.
+bsdtar -tf <artifact-dir>/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Dukkana_0.1.0_x64-setup.exe
+# Error opening archive: Unrecognized archive format
+
 gh api repos/majedsiefalnasr/dukkana --jq '[.visibility,.permissions.admin]' # ["private",true]
 gh api repos/majedsiefalnasr/dukkana/private-vulnerability-reporting # HTTP 404
 curl -sSL -o /dev/null -w '%{http_code}\n' https://github.com/majedsiefalnasr/dukkana/security/advisories/new # 404
