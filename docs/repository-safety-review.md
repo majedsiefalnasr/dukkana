@@ -1,6 +1,6 @@
 # Pre-publication repository safety review
 
-Review date: 2026-12-29. Integration baseline: `7a729e9`. The fresh remote snapshot includes PR #15 (head `0db62f7`) and PR #16 (head `8fcc844`), before their review fixes and integration. This is evidence for the owner's separate visibility decision. The repository remains private.
+Historical snapshot review date: 2026-12-29. Integration baseline: `7a729e9`. The fresh remote snapshot then included PR #15 (head `0db62f7`) and PR #16 (head `8fcc844`), before their review fixes and integration. Its findings are retained below as historical evidence; see the 2026-12-30 refresh for current CI and log-scan results. This is evidence for the owner's separate visibility decision. The repository remains private.
 
 | Area | Finding | Remaining action |
 | --- | --- | --- |
@@ -19,7 +19,13 @@ gitleaks dir --redact=100 --no-banner .
 
 A clean scan means the scanner found no matching secrets. It cannot prove the absence of sensitive data, secrets outside its rules, binary customer documents, inaccessible refs, deleted logs or external copies. Review the actual publication candidate and do not share scan output that contains private metadata.
 
-## Actions log review
+## Current CI and Actions-log refresh (2026-12-30)
+
+- **Candidate:** ticket branch `docs/12-third-party-notices` at `4833641` (the repository remains private). Push run [52761975489](https://github.com/majedsiefalnasr/dukkana/actions/runs/52761975489) completed the `secret-scan` job successfully. The workflow fetched full history and ran Gitleaks 8.30.1 across all available local refs with separate merge-parent diffs, then scanned the working tree; no match was reported.
+- **Available Actions logs:** `gh run list --limit 100` returned 49 runs, all completed, from `2026-12-29T19:46:07Z` through `2026-12-30T13:41:04Z`. Compared with the three historical runs below, 46 newer runs completed: 14 Desktop and 32 Secret safety. All 118 completed job logs were downloaded without errors and scanned with Gitleaks 8.30.1 (`gitleaks dir --redact=100 --no-banner`): exit 0, zero matches. The verified `gitleaks_8.30.1_darwin_arm64.tar.gz` release asset SHA-256 was `b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5`, matching the official v8.30.1 checksum manifest.
+- **Limits:** This covered the 49 runs returned at that snapshot, bounded by the 100-run query. It cannot cover logs that GitHub has deleted or expired, inaccessible refs, or future runs. Repeat the review against a fresh publication candidate before a visibility decision. Gitleaks results do not prove the absence of all sensitive information; review artifacts and non-text content separately.
+
+## Historical Actions log review (2026-12-29)
 
 The run list was refreshed on the review date. All three listed runs had completed by the final retrieval. The six job logs were downloaded to a separate local temporary directory using `gh run view --job ... --log` or the Actions job-log API. The review covered 2,764 log lines:
 
