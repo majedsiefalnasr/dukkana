@@ -7,8 +7,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/changed-files"; then
+            exit 1
+          fi
+          code=false
+          while IFS= read -r -d '' file; do
+            if [[ "$file" != docs/* && "$file" != LICENSE && "$file" != *.md ]]; then
+              code=true
+              break
+            fi
+          done < "$RUNNER_TEMP/changed-files"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   windows:
     name: Windows x64 build and smoke
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -42,6 +70,8 @@ jobs:
 
   macos-build:
     name: macOS universal build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -116,6 +146,8 @@ jobs:
 
   desktop-e2e:
     name: Native E2E (${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
