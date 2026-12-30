@@ -15,6 +15,28 @@ pnpm tauri dev
 
 For a native release build use `pnpm tauri build`. On macOS, install both Rust Apple targets and use `pnpm tauri build --target universal-apple-darwin` for a universal build. See [ADR 0004](docs/adr/0004-m0-ci-and-measurement.md) for the M0 checks and build policy.
 
+## Desktop checks
+
+The pull-request workflow runs WebdriverIO against a separate, feature-enabled native executable (Windows WebView2 and macOS WKWebView), not against a browser or the distributed application. It uses the embedded W3C driver directly. To reproduce on an interactive desktop:
+
+```sh
+pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.e2e.conf.json
+node scripts/desktop-e2e.mjs src-tauri/target/release/dukkana
+```
+
+Use `dukkana.exe` on Windows. The test build uses an isolated application identifier and refuses to overwrite an existing test preference directory. Do not distribute it: the embedded server listens on loopback when `TAURI_WEBDRIVER_PORT` is set. The regular release excludes the optional driver; CI checks the release dependency graph and scans the shipped executable for the pinned driver's environment and route markers, with the feature-enabled build as a positive control. A real `--measure` run must report release and native architecture labels, at least 30 seconds of idle, a nonempty motion sample while visible, and measured Windows private working set (macOS physical footprint is explicitly unavailable). Measurements are contract checks, not performance gates.
+
+The suite checks Latin digits in both languages, the actual runner language and the webview's native reduced-motion media query. Each CI runner also launches the test executable with two independent simulations:
+
+- Offline: a native WebView2 or WKWebView proxy on loopback rejects network requests without forwarding them. The shell must launch, load its bundled Cairo font, switch language, navigate and persist preferences across restart. An HTTPS navigation to a reserved `.invalid` domain must produce a CONNECT request rejected by the local proxy. This demonstrates the proxy path without changing the existing CSP. Local resources and IPC remain available; the simulation does not disable host network interfaces or establish that every possible native network API is blocked. The WKWebView proxy uses the macOS 14+ API on the macOS 15 CI runners.
+- Reduced motion: the test executable injects a fixed `matchMedia` preference before the application runs, once for each value. The application's existing motion logic must produce the expected computed opacity, horizontal translation and active Web Animations across a real navigation change. Normal motion is a positive control; reduced motion must stay still. This simulates the JavaScript preference used by the transition, not the operating system or CSS media-query engine.
+
+The simulations are compiled only with the `desktop-e2e` feature, and release binary checks look for their environment markers as well as the driver's markers. No host network settings or OS preferences are changed. A frame timeout reports the observation stage and webview visibility/focus; a locked desktop cannot establish successful motion observation.
+
+For actual OS preference evidence, enable/disable the native reduced-motion setting on an interactive test desktop and set `DUKKANA_E2E_EXPECT_REDUCED_MOTION` to `true`/`false` before each run. For actual offline startup, disconnect external network interfaces (keep loopback available) and append `--offline` to the test command; it checks OS network interfaces before and after real launches and refuses to pass on a connected desktop. Actual network disconnect and both native motion settings on Windows and macOS remain evidence gaps for the M0 closing review (#13) until verified on suitable desktops.
+
+The pinned test-only Rust plugin and WebdriverIO are MIT-licensed. The `css-value@0.0.1` transitive npm package has no license metadata, but its installed `Readme.md` contains the MIT license. Other resolved test dependencies include permissive and existing compatible licenses; they are not part of the release feature set.
+
 ## Contributing safely
 
 Follow [AGENTS.md](AGENTS.md) and the [Git workflow](docs/agents/git-flow.md). Never put real shop records, customer images, identity documents, local settings, keys or credentials in the repository, including test fixtures. Ignore rules are a backup, not a data-classification system. Use synthetic test data. External contribution licensing/CLA decisions are pending; do not assume external contributions are accepted yet.

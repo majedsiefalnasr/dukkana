@@ -62,6 +62,17 @@ export function validateReport(report) {
   return problems;
 }
 
+/** Requires a completed native release sample, regardless of target attainment. */
+export function validateFullReport(report) {
+  const problems = validateReport(report);
+  if (report?.memory?.idleRequirementMet !== true) problems.push('memory.idle requirement not met');
+  if (report?.platform === 'windows' && report.memory?.status !== 'measured') problems.push('memory.status must be measured on Windows');
+  if (report?.platform === 'macos' && report.memory?.status !== 'unavailable') problems.push('memory.status must be unavailable on macOS (manual figures are not native samples)');
+  if (report?.motion?.visibleThroughout !== true) problems.push('motion.visibleThroughout must be true');
+  if (!(report?.motion?.count > 0)) problems.push('motion.count must be positive');
+  return problems;
+}
+
 /** Launch times run from process spawn to the readiness signal. */
 export function summarizeStartup({ firstAfterBootMs, consecutiveMs }) {
   const total = consecutiveMs.reduce((sum, value) => sum + value, 0);

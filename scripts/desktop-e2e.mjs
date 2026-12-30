@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, readFile, unlink, rmdir, writeFile } from 'node:fs/promises';
+import { homedir, networkInterfaces } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
+import { remote } from 'webdriverio';
+
+const binary = resolve(process.argv[2]);
+const contents = await readFile(binary);
+for (const marker of ['TAURI_WEBDRIVER_PORT', '/session/{session_id}/actions', 'DUKKANA_E2E_SIMULATE_MOTION', 'DUKKANA_E2E_OFFLINE_PROXY_PORT']) {
+  assert(contents.includes(marker), `Test binary lacks test-only marker: ${marker}`);
+}
+const windows = process.platform === 'win32';
+assert(windows || process.platform === 'darwin', 'Native desktop runner required');
+const id = 'io.github.majedsiefalnasr.dukkana.e2e';
+const directory = windows ? join(process.env.APPDATA, id) : join(homedir(), 'Library', 'Application Support', id);
+const store = join(directory, 'preferences.json');
+const osLocale = windows
+  ? execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-WinUserLanguageList)[0].LanguageTag'], { encoding: 'utf8' }).trim()
+  : execFileSync('defaults', ['read', '-g', 'AppleLanguages'], { encoding: 'utf8' }).match(/\(\s*"?([^",\s]+)/)?.[1];
+assert(osLocale, 'Could not read actual OS preferred language');
+const expected = /^en(?:[-_]|$)/i.test(osLocale) ? 'en' : 'ar';
+const other = expected === 'en' ? 'ar' : 'en';
+const offline = process.argv.includes('--offline');
+const expectedMotion = process.env.DUKKANA_E2E_EXPECT_REDUCED_MOTION;
+assert(expectedMotion === undefined || ['true', 'false'].includes(expectedMotion));
+function assertDisconnected() {
+  // An operator must disconnect external interfaces; do not simulate webview network state.
+  const external = Object.values(networkInterfaces()).flat().filter((address) =>
+    !address.internal && !/^(169\.254\.|fe80:)/i.test(address.address));
+  assert.equal(external.length, 0, 'Non-loopback network interfaces are still configured');
+}
+if (offline) assertDisconnected();
+console.log(`OS preference: ${osLocale}; expected shell: ${expected}`);
+// Refuse to overwrite even a previous test run's preferences.
+await mkdir(directory);
+
+async function portForTest() {
+  const server = createServer();
+  await new Promise((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
+  const port = server.address().port;
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+async function withApp(check, simulation = {}) {
+  const port = await portForTest();
+  const env = { ...process.env, TAURI_WEBDRIVER_PORT: String(port) };
+  delete env.DUKKANA_E2E_OFFLINE_PROXY_PORT;
+  delete env.DUKKANA_E2E_SIMULATE_MOTION;
+  const child = spawn(binary, [], { env: { ...env, ...simulation }, stdio: 'inherit' });
+  const stopped = new Promise((done) => child.once('close', done));
+  child.once('error', (error) => console.error(error));
+  let browser;
+  try {
+    const deadline = Date.now() + 30_000;
+    while (!(await fetch(`http://127.0.0.1:${port}/status`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok).catch(() => false))) {
+      assert(child.exitCode === null && Date.now() < deadline, 'Embedded WebDriver did not start');
+      await delay(200);
+    }
+    browser = await remote({ hostname: '127.0.0.1', port, path: '/', capabilities: { browserName: 'tauri' }, logLevel: 'warn', connectionRetryCount: 0 });
+    await browser.$('#app-shell').waitForDisplayed({ timeout: 30_000 });
+    await check(browser);
+  } finally {
+    try { await browser?.deleteSession(); } finally {
+      if (child.exitCode === null) child.kill();
+      await stopped;
+    }
+  }
+}
+
+async function localeIs(browser, locale) {
+  const direction = locale === 'ar' ? 'rtl' : 'ltr';
+  await browser.waitUntil(async () => (await browser.$('#app-shell').getAttribute('data-locale')) === locale);
+  assert.equal(await browser.$('html').getAttribute('lang'), locale);
+  assert.equal(await browser.$('html').getAttribute('dir'), direction);
+  assert.equal(await browser.$('#app-shell').getAttribute('dir'), direction);
+  assert.equal(await browser.$(`#lang-${locale}`).getAttribute('aria-pressed'), 'true');
+  const sidebar = await browser.$('#shell-sidebar').getLocation('x');
+  const content = await browser.$('#shell-content').getLocation('x');
+  assert(direction === 'rtl' ? sidebar > content : sidebar < content, 'Sidebar mirrors with direction');
+}
+
+async function assertDigits(browser) {
+  const sample = await browser.$('[data-testid="shell-number-sample"]');
+  await sample.waitForDisplayed();
+  const text = await sample.getText();
+  assert.equal(text.replace(/[^0-9]/g, ''), '1234567890');
+  assert(!/[\u0660-\u0669\u06f0-\u06f9]/u.test(text));
+}
+
+async function assertTransition(browser, reduced) {
+  // Arm observation before the real WebDriver click; the new keyed view
+  // may finish its entrance before the click command returns.
+  await browser.execute(() => {
+    const selector = '[data-testid="shell-transition"]';
+    const previous = document.querySelector(selector);
+    const samples = [];
+    let started;
+    const sample = () => {
+      const node = document.querySelector(selector);
+      if (!node || node === previous) return;
+      started ??= performance.now();
+      const style = getComputedStyle(node);
+      samples.push({ opacity: Number(style.opacity), x: style.transform === 'none' ? 0 : new DOMMatrixReadOnly(style.transform).m41,
+        animations: node.getAnimations().filter((animation) => animation.pending || animation.playState === 'running').length });
+    };
+    const observer = new MutationObserver(sample);
+    observer.observe(document.getElementById('shell-content'), { childList: true });
+    window.transitionEvidence = { samples, done: false, visibleThroughout: document.visibilityState === 'visible' };
+    const onVisibilityChange = () => { window.transitionEvidence.visibleThroughout = false; };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const frame = () => {
+      sample();
+      if (started !== undefined && performance.now() - started >= 400) {
+        observer.disconnect();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.transitionEvidence.done = true;
+      } else requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  await browser.$('#nav-status').click();
+  try {
+    await browser.waitUntil(() => browser.execute(() => window.transitionEvidence.done));
+  } catch (error) {
+    const diagnostics = await browser.execute(() => ({ visibility: document.visibilityState, focus: document.hasFocus(), samples: window.transitionEvidence.samples.length, status: document.getElementById('nav-status').getAttribute('aria-current') }));
+    throw new Error(`Transition observation failed: ${JSON.stringify(diagnostics)}`, { cause: error });
+  }
+  const { samples, visibleThroughout } = await browser.execute(() => window.transitionEvidence);
+  assert(visibleThroughout, 'Webview was not visible throughout the transition');
+  assert(samples.length >= 2, 'Missing transition samples');
+  const final = samples.at(-1);
+  assert.equal(final.opacity, 1);
+  assert.equal(final.x, 0);
+  assert.equal(final.animations, 0);
+  if (reduced) {
+    assert(samples.every(({ opacity, x, animations }) => opacity === 1 && x === 0 && animations === 0), 'Reduced motion produced visible motion or active animations');
+  } else {
+    assert(samples.some(({ opacity }) => opacity < 1), 'Normal motion did not change opacity');
+    assert(samples.some(({ x }) => x !== 0), 'Normal motion did not translate the view');
+  }
+  console.log(`Transition evidence: ${samples.length} samples, reduced=${reduced}, active animations=${Math.max(...samples.map(({ animations }) => animations))}`);
+}
+
+async function assertSimulatedOffline() {
+  const rejected = [];
+  const proxy = createServer((socket) => {
+    // A real native webview proxy, confined to loopback; never forward traffic.
+    let request = '';
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.on('data', (chunk) => {
+      request += chunk;
+      if (!request.includes('\r\n')) return;
+      socket.removeAllListeners('data');
+      socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => {
+        rejected.push(request.split('\r\n')[0]);
+      });
+    });
+  });
+  await new Promise((done, fail) => proxy.once('error', fail).listen(0, '127.0.0.1', done));
+  const simulation = { DUKKANA_E2E_OFFLINE_PROXY_PORT: String(proxy.address().port) };
+  try {
+    await withApp(async (browser) => {
+      await localeIs(browser, expected);
+      await browser.$(`#lang-${other}`).click();
+      await localeIs(browser, other);
+      await assertDigits(browser);
+      await browser.waitUntil(async () => (await readFile(store, 'utf8').then(JSON.parse).catch(() => ({}))).locale === other);
+    }, simulation);
+    await withApp(async (browser) => {
+      await localeIs(browser, other);
+      await browser.$('#nav-status').click();
+      assert.equal(await browser.$('#nav-status').getAttribute('aria-current'), 'page');
+      await assertDigits(browser);
+      await browser.waitUntil(() => browser.execute(() => Array.from(document.fonts)
+        .some((font) => font.family === 'Cairo' && font.status === 'loaded')));
+      // Top-level navigation exercises the native network stack independently
+      // of the app's existing CSP, which already denies cross-origin fetch.
+      await browser.execute(() => {
+        setTimeout(() => location.assign('https://dukkana-offline-probe.invalid/'), 100);
+      });
+      const deadline = Date.now() + 10_000;
+      while (!rejected.some((line) => line.startsWith('CONNECT dukkana-offline-probe.invalid:443 '))) {
+        assert(Date.now() < deadline, 'Native webview did not send the external probe to the rejecting proxy');
+        await delay(100);
+      }
+      console.log('Simulated offline shell and restart passed; native external CONNECT rejected by loopback proxy');
+    }, simulation);
+  } finally {
+    await new Promise((done) => proxy.close(done));
+    await unlink(store).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+  }
+}
+
+try {
+  await assertSimulatedOffline();
+  for (const reduced of [true, false]) {
+    await withApp(async (browser) => {
+      await localeIs(browser, expected);
+      assert.equal(await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches), reduced);
+      assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(reduced));
+      assert.equal(await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'), String(reduced));
+      await assertTransition(browser, reduced);
+      console.log(`Simulated reduced motion: ${reduced}`);
+    }, { DUKKANA_E2E_SIMULATE_MOTION: String(reduced) });
+  }
+  await withApp(async (browser) => {
+    await localeIs(browser, expected);
+    await browser.$(`#lang-${other}`).click();
+    await localeIs(browser, other);
+    await browser.waitUntil(async () => (await readFile(store, 'utf8').then(JSON.parse).catch(() => ({}))).locale === other);
+    await assertDigits(browser);
+    await browser.$(`#lang-${expected}`).click();
+    await localeIs(browser, expected);
+    await assertDigits(browser);
+    const nativeReducedMotion = await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (expectedMotion !== undefined) assert.equal(String(nativeReducedMotion), expectedMotion, 'Native motion preference did not reach the webview');
+    assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(nativeReducedMotion));
+    assert.equal(await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'), String(nativeReducedMotion));
+    await assertTransition(browser, nativeReducedMotion);
+    console.log(`Native webview reduced motion: ${nativeReducedMotion}`);
+    await browser.$(`#lang-${other}`).click();
+    await browser.waitUntil(async () => (await readFile(store, 'utf8').then(JSON.parse).catch(() => ({}))).locale === other);
+  });
+  await withApp((browser) => localeIs(browser, other));
+  await writeFile(store, '{malformed');
+  await withApp((browser) => localeIs(browser, expected));
+  if (offline) assertDisconnected();
+  console.log('Native locale, mirroring, persistence, corrupt store, digits and native motion preference checks passed');
+  if (offline) console.log('Offline startup checks passed with external interfaces disconnected');
+} finally {
+  await unlink(store).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+  await rmdir(directory);
+}

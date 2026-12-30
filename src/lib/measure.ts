@@ -10,7 +10,7 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function nextFrame(onFrame?: () => void): Promise<void> {
+function nextFrame(stage: string, onFrame?: () => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const frame = requestAnimationFrame(() => {
       clearTimeout(timeout);
@@ -19,7 +19,7 @@ function nextFrame(onFrame?: () => void): Promise<void> {
     });
     const timeout = setTimeout(() => {
       cancelAnimationFrame(frame);
-      reject(new Error('No animation frame arrived within one second'));
+      reject(new Error(`No animation frame arrived within one second (${stage}; visibility=${document.visibilityState}; focus=${document.hasFocus()})`));
     }, STALL_TIMEOUT_MS);
   });
 }
@@ -66,13 +66,13 @@ async function waitForFirstInput(): Promise<void> {
     throw new Error('The status navigation button cannot be hit');
   }
   target.click();
-  while (target.getAttribute('aria-current') !== 'page') await nextFrame();
+  while (target.getAttribute('aria-current') !== 'page') await nextFrame('first input');
   if (home.getAttribute('aria-current') === 'page') throw new Error('The home view is still active');
 }
 
 async function waitForReadiness(): Promise<void> {
   await waitForShellFonts();
-  await nextFrame();
+  await nextFrame('readiness');
   assertShellRendered();
   await waitForFirstInput();
 }
@@ -96,13 +96,13 @@ async function measureShellMotion() {
   document.addEventListener('visibilitychange', onVisibilityChange);
   try {
     // Establish a callback before the first click so its scheduling delay is counted.
-    await nextFrame(onFrame);
+    await nextFrame('motion opening frame', onFrame);
     for (let toggle = 0; toggle < TOGGLE_COUNT; toggle += 1) {
       shellElement(toggle % 2 === 0 ? 'nav-home' : 'nav-status').click();
       await delay(TOGGLE_INTERVAL_MS);
     }
     // A timeout is not a callback interval; fail if the closing frame never arrives.
-    await nextFrame();
+    await nextFrame('motion closing frame');
   } finally {
     cancelAnimationFrame(frame);
     document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -135,7 +135,7 @@ export async function runMeasurementIfRequested(): Promise<void> {
     // Readiness is input acceptance. The view's entrance must finish before idle starts.
     const transition = document.querySelector('[data-testid="shell-transition"]');
     if (!transition) throw new Error('The shell transition is missing');
-    while (getComputedStyle(transition).opacity !== '1') await nextFrame();
+    while (getComputedStyle(transition).opacity !== '1') await nextFrame('entrance settling');
     if (interrupted) throw new Error('The measurement was interrupted by user input or visibility change');
     await invoke('measure_idle_memory');
     if (interrupted) throw new Error('The idle period was interrupted by user input or visibility change');
