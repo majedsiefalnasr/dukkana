@@ -14,13 +14,13 @@ The count uses unique `name@version` keys from `packages` in [pnpm-lock.yaml](..
 | Shared build and test | 0 | 1 | 1 |
 | **Total** | **11** | **239** | **250** |
 
-The scan matched 240 cached `package.json` names and versions to the lockfile and checked SHA-512 values for 7,819 cached files against their pnpm file indexes. It screened filenames and text for license, notice, copyright and provenance markers, then checked selected package files and READMEs. The ten remaining entries have local registry metadata with matching lockfile integrity. Package paths below are relative to the named package version.
+The scan matched 240 cached `package.json` names and versions to the lockfile and checked SHA-512 values for 7,819 cached files against their pnpm file indexes. It screened filenames and text for license, notice, copyright and provenance markers, then checked selected package files and READMEs. A follow-up checked the ten remaining manifests directly in [registry archives](#optional-build-variants). Package paths below are relative to the named package version.
 
 These checks support a source inventory. They do not verify every archive against its original tarball, resolve every copied fragment, identify everything inside native or WebAssembly binaries, or establish which files reach an app or installer. A source checkout that references packages and a distribution that includes dependency copies have different contents. Reconcile notices against the actual files supplied, including any vendored tools and generated assets. This review makes no license election or legal compatibility determination.
 
 ## Declared expressions
 
-Counts retain each manifest expression, including parentheses. The MIT count includes 169 manifests and ten metadata records. The absent field stays separate even though the package README supplies MIT terms.
+Counts retain each manifest expression, including parentheses. The MIT count includes 169 cached manifests and ten additional archive manifests. The absent field stays separate even though the package README supplies MIT terms.
 
 | Expression | Production | Build only | Test only | Shared | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -61,9 +61,9 @@ For redistributed copies, retain the package-specific copyright and permission n
 
 `@tailwindcss/oxide-wasm32-wasi@4.3.5` (MIT, optional build tool) lacks a root license text. Its `node_modules` contains MIT packages `@emnapi/core@1.11.3`, `@emnapi/runtime@1.11.3`, `@emnapi/wasi-threads@1.2.3`, `@napi-rs/wasm-runtime@1.2.2`, `@tybys/wasm-util@0.10.3` and `tslib@2.8.1` (0BSD). These embedded copies are outside the count of 250 lockfile additions. Check missing texts, retain supplied nested notices and the credits in `node_modules/@napi-rs/wasm-runtime/dist/fs.js`, and verify binary contents before distributing the tool.
 
-### Metadata-only optional build variants
+### Optional build variants
 
-All ten declare MIT in cached registry records. No corresponding package files were available to verify their notices or native payloads.
+For all ten below, the [npm registry](https://registry.npmjs.org/) tarballs (`@tailwindcss/<name>/-/<name>-4.3.5.tgz`) matched the lockfile SHA-512. Each `package/package.json` matched the name, version and MIT declaration. All ten `package/LICENSE` files match the retained [Tailwind Labs MIT text](npm/tailwindcss-4.3.5-LICENSE) byte-for-byte (SHA-256 `60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985`). This does not identify components inside the native `.node` files.
 
 - `@tailwindcss/oxide-android-arm64@4.3.5`
 - `@tailwindcss/oxide-darwin-x64@4.3.5`
@@ -98,11 +98,14 @@ The `LICENSE.md` files require recipients of any portion to receive the license 
 
 ### Conflicts and missing evidence
 
-| Package and expression | Remaining check |
+The first four tarballs below matched their lockfile SHA-512. Where present, the source commit comes from the version's npm registry `gitHead`. [`npm/upstream/`](npm/upstream/) preserves supplemental texts separately from release package files.
+
+| Package and expression | Evidence and remaining check |
 | --- | --- |
-| `@pkgjs/parseargs@0.11.0` · `MIT` | Optional via `jackspeak`. The root `LICENSE` contains Apache-2.0. `internal/primordials.js` separately carries Node.js MIT terms. Keep both texts and clarify the root discrepancy before treating the licenses as alternatives. |
-| `boolbase@1.0.0` · `ISC`, `eastasianwidth@0.2.0` · `MIT` | Neither package supplied a full notice in the inspected files. Obtain the matching upstream notices before redistributing copies. |
-| `cliui@8.0.1` · `ISC` | `build/lib/string-utils.js` lines 4–7 identify npm code under Artistic License 2.0. Check the linked original, modifications and applicable redistribution conditions, including any source-availability requirement for compiled copies. The package lacks the full Artistic text. |
+| `@pkgjs/parseargs@0.11.0` · `MIT` | Optional via `jackspeak`. The [release commit](https://github.com/pkgjs/parseargs/blob/1e3a94a5f8fd42e7b56ac4a672adcb224ee3c9ff/LICENSE) and archive contain Apache-2.0 text (SHA-256 `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`). After [consulting contributors](https://github.com/pkgjs/parseargs/issues/162), upstream [changed the root text to MIT](https://github.com/pkgjs/parseargs/commit/8c4e0b960f2e7629b8fba99486b61faa67e7b509). The [later text](npm/upstream/parseargs-8c4e0b9-LICENSE) (SHA-256 `b62ead04e7ca56baea1b457d02ef142ad72711ae0f4addaf15bb0c168806cea6`) is not the packaged license. Keep the archive evidence and Node.js MIT terms in `internal/primordials.js`; verify applicability to 0.11.0 rather than inferring dual licensing. |
+| `boolbase@1.0.0` · `ISC` | The [upstream commit adding LICENSE](https://github.com/fb55/boolbase/commit/be0bcd8a4e917a0a5895e95b523fbbed05a64871) still declares 1.0.0. `index.js` and `README.md` match the archive exactly; only `scripts` differs in the parsed manifest. The registry supplies no `gitHead`. Retained [ISC notice](npm/upstream/boolbase-1.0.0-LICENSE), SHA-256 `cdf4d87ae0a6c160227263bf4e39a0a10e30e89ae7256e0f7ac7bde0836552c6`, is upstream evidence, not a file from the tarball. |
+| `eastasianwidth@0.2.0` · `MIT` | Neither the archive nor its [pinned source tree](https://github.com/komagata/eastasianwidth/tree/b89f04d44dc786885615e94cd6e2ba1ef7866fa4) supplied a full notice. Obtain it before redistributing copies. |
+| `cliui@8.0.1` · `ISC` | `build/lib/string-utils.js` and [upstream TypeScript](https://github.com/yargs/cliui/blob/a214f7eedf23feba70519ec7d389baa9dc40682b/lib/string-utils.ts#L5-L14) credit [npm's ansi-trim](https://github.com/npm/cli/blob/4c65cd952bc8627811735bea76b9b110cc4fc80e/lib/utils/ansi-trim.js). The same regex and replacement appear as a module-level regex and `stripAnsi` rather than a function-local regex in `ansiTrim`. Retained [npm license](npm/upstream/cliui-8.0.1-npm-cli-LICENSE), SHA-256 `7610d223851f421d315df5e77974f1c68a04b97e02060e5bbbcf13d95e3ca257`, includes [Artistic 2.0 §§4–7](https://github.com/npm/cli/blob/4c65cd952bc8627811735bea76b9b110cc4fc80e/LICENSE#L122-L180). Review modification documentation, source conditions and aggregation for the form supplied; ISC alone does not describe that attribution. |
 | `compress-commons@7.0.1` · `MIT` | `README.md` line 25 credits logic derived from Apache Commons Compress and OpenJDK 7. Check the exact portions, terms and upstream notices. The credit alone does not identify the applicable license for each portion. |
 | `grapheme-splitter@1.0.4` · `MIT` | `tests/GraphemeBreakTest.txt` lines 3–5 credit Unicode, Inc. (2017) and link to its terms. Verify terms if supplying the fixture. |
 | `tar-stream@3.3.0` · `MIT` | `headers.js` lines 264–267 identify modified node-tar code. Check the referenced source and carry applicable upstream notices. |
