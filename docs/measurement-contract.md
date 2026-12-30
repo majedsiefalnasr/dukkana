@@ -32,9 +32,9 @@ You can work alongside Dukkana if it stays visible and receives no input, includ
 
 ### Interrupted batches
 
-The runner records each attempt and saves each validated report and startup time in `<out>.partial` before printing `Ready`. It stops at a failed launch. Once the runner has exited, use the same command with `--resume` on the same machine and boot. The runner checks the executable path, size and modification time, options and saved samples. A failed first launch after boot cannot be repeated. For a fresh batch use a different `--out`.
+The runner records each attempt and saves each validated report and startup time in `<out>.partial` before printing `Ready`. It stops at a failed launch. Once the runner has exited, use the same command with `--resume` on the same machine and boot. The runner checks the executable path, size and modification time, options and saved samples, but cannot verify the machine or boot; same-machine/same-boot continuity is an operator attestation. A failed first launch after boot cannot be repeated. For a fresh batch use a different `--out`.
 
-The final JSON replaces `<out>` only when all requested samples are saved. The runner then removes the checkpoint. A resumed batch that combines samples from different invocations preserves all completed timings and leaves the ten-launch average unmeasured.
+The final JSON replaces `<out>` only when all requested samples are saved. The runner then removes the checkpoint. Normal-launch samples from different runner invocations do not count as one ten-launch average; all such timings and reports are preserved, and the average remains `not_measured`. A separate first-launch-after-boot report is not part of that average, so ten new consecutive normal launches after resuming can still produce one.
 
 ## What one run does
 
