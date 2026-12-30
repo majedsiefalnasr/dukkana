@@ -172,3 +172,44 @@ jobs:
       - run: pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.e2e.conf.json
       - name: Verify native shell, simulated offline and both motion preferences
         run: node scripts/desktop-e2e.mjs ${{ matrix.binary }}
+
+  desktop-required:
+    name: Desktop required
+    if: always()
+    needs: [changes, windows, macos-build, macos-smoke, desktop-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate required job results
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          MACOS_BUILD_RESULT: ${{ needs.macos-build.result }}
+          MACOS_SMOKE_RESULT: ${{ needs.macos-smoke.result }}
+          DESKTOP_E2E_RESULT: ${{ needs.desktop-e2e.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "Detect code changes did not succeed: $CHANGES_RESULT"
+            exit 1
+          fi
+
+          if [[ "$CODE" == "true" ]]; then
+            for result in "$WINDOWS_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_SMOKE_RESULT" "$DESKTOP_E2E_RESULT"; do
+              if [[ "$result" != "success" ]]; then
+                echo "A required desktop job did not succeed: $result"
+                exit 1
+              fi
+            done
+          elif [[ "$CODE" == "false" ]]; then
+            for result in "$WINDOWS_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_SMOKE_RESULT" "$DESKTOP_E2E_RESULT"; do
+              if [[ "$result" != "skipped" ]]; then
+                echo "A docs-only desktop job had an unexpected result: $result"
+                exit 1
+              fi
+            done
+          else
+            echo "Detect code changes returned an unexpected value: $CODE"
+            exit 1
+          fi

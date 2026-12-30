@@ -2,7 +2,7 @@
 
 ## Foundation
 - **Name:** Dukkana (دكانة), a general shop-management app (point of sale, inventory, cash box, maintenance, reports). Not limited to maintenance.
-- **License:** GNU Affero General Public License v3.0 (AGPL-3.0), pending M0 license files and full-history secret, Actions-log, and dependency review. After those reviews, the repository is intended to become public before M0 implementation. AGPL-3.0 is an OSI-approved open-source license; third-party dependencies and code contributions must be reviewed for compatibility.
+- **License:** GNU Affero General Public License v3.0 (AGPL-3.0). The owner made the source repository public on 2026-12-30 after the initial M0 repository review. The recorded review has limits and later commits may require a refresh; see `docs/repository-safety-review.md` and `docs/m0-dependency-review.md`. Remaining third-party license, notice, and native-component questions are not binary-distribution clearance. AGPL-3.0 is an OSI-approved open-source license; third-party dependencies and code contributions must be reviewed for compatibility.
 - **Clean room:** code is written from scratch. Nothing is copied from the original project `Ahshika/FixTrack` (it has no license for reuse). Ideas only.
 - **Secrets:** customer data, images, national IDs, and settings stay outside the repo. A strict `.gitignore` and a secret scan run before every push. Any Firebase or encryption key is stored as a placeholder.
 
@@ -33,18 +33,18 @@ These decisions are the initial direction, not final. Before each milestone we r
 | # | Stage | Estimated working days | Acceptance criteria |
 |---|---|---|---|
 | M0 | Technical foundation only: repository foundation and AGPL-3.0 license, ADRs, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL-capable structure, OS-locale-based Arabic/English setup with persisted user choice, and a performance measurement tool | 8 (provisional) | CI green on Windows x64 and universal macOS; built-app smoke checks pass on Windows and on both Intel and Apple Silicon macOS runners; language switching reverses direction and persists after restart; native CI E2E covers simulated offline and reduced-motion conditions; CI measurement evidence and all unverified device checks are recorded; no cashier features or business-data storage. Hands-on visual, minimum-OS, real offline, native preference and local Mac baseline checks are alpha validation gates, not M0 completion criteria. |
-| M1 | Server and database: new table design, migrations, Rust server inside Tauri, AES-GCM encryption with a key in Keychain/DPAPI, audit log, backups | 15 | Migration tests and backup restore tests pass |
-| M2 | Security: Argon2id, TOTP and recovery codes, hashed sessions, account lockout and rate limiting, roles and permissions per endpoint | 10 | Every endpoint tested with every role |
-| M3 | Maintenance: device intake, stages as a state machine, spare parts, technician and commission, customer approval, delivery with a code, warranty | 15 | Every stage transition tested |
-| M4 | Cashier and inventory: items and barcodes, IMEI, stock movements, suppliers and purchases, sales, returns, credit sales | 25 | Calculations in piasters (no rounding errors) |
-| M5 | Cash box and wallets: shifts, expenses, end-of-day close and discrepancies, wallets and commissions | 12 | Drawer total matches the movements |
-| M6 | Customers and messaging: customer profile and balance, WhatsApp via `wa.me`, SMS on Android, reminders without duplicates | 8 | No message is sent twice |
-| M7 | Reports: owner dashboard, sales, maintenance, and profit reports, Excel and PDF export, Excel import | 10 | Matches a manual calculation |
-| M9 | Release preparation: Win/Mac/Android apps, signing, installer, automatic updates | 10 | Clean install with no warnings |
-| M10 | Hardening and launch: security review, vulnerability scan, load test, restore tests, data protection law review (Law 151 of 2020), two-week pilot | 8 | Security report with no high-severity issues, and a working pilot shop |
-| M8 | Branches (v2) | 20 | Sync and conflict tests |
+| M1 | Server and database: new table design, migrations, Rust server inside Tauri, AES-GCM encryption with a key in Keychain/DPAPI, audit log, backups | 18–24 | Migration tests and backup restore tests pass |
+| M2 | Security: Argon2id, TOTP and recovery codes, hashed sessions, account lockout and rate limiting, roles and permissions per endpoint | 12–16 | Every endpoint tested with every role |
+| M3 | Maintenance: device intake, stages as a state machine, spare parts, technician and commission, customer approval, delivery with a code, warranty | 18–24 | Every stage transition tested |
+| M4 | Cashier and inventory: items and barcodes, IMEI, stock movements, suppliers and purchases, sales, returns, credit sales | 30–40 | Calculations in piasters (no rounding errors) |
+| M5 | Cash box and wallets: shifts, expenses, end-of-day close and discrepancies, wallets and commissions | 15–20 | Drawer total matches the movements |
+| M6 | Customers and messaging: customer profile and balance, WhatsApp via `wa.me`, SMS on Android, reminders without duplicates | 10–14 | No message is sent twice |
+| M7 | Reports: owner dashboard, sales, maintenance, and profit reports, Excel and PDF export, Excel import | 12–16 | Matches a manual calculation |
+| M9 | Release preparation: Win/Mac/Android apps, signing, installer, automatic updates | 15–22 | Clean install with no warnings |
+| M10 | Hardening and launch: security review, vulnerability scan, load test, restore tests, data protection law review (Law 151 of 2020), two-week pilot | 12–18 | Security report with no high-severity issues, and a working pilot shop |
+| M8 | Branches (v2) | 24–32 | Sync and conflict tests |
 
-**Total v1 estimate:** the current number is provisional and based on older estimates. It is not an approved baseline for the new stack. We re-estimate every stage after M0, once we have real measurements.
+**Total v1 estimate:** M1–M7, M9 and M10 currently sum to a provisional range of 142–194 engineering working days, excluding M10's two-week pilot elapsed time. This M0-informed planning range is not an approved baseline. M0 had no person-hour tracking, so the range is a judgment-based allowance for the cross-platform, native-test, security/licensing, and release-validation work observed in M0, not a statistical conversion of its calendar cycle time. Before each milestone, capture hours by ticket and role and revise the range during `/grill-with-docs`; report the M10 pilot's elapsed time separately. The separate Android spike is provisionally 3–5 working days.
 
 ## Dependency order
 M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 ← all features ; M10 ← M9
@@ -67,12 +67,13 @@ M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 �
 
 ## Open items
 - [ ] Confirm the "Dukkana" trademark in the Egyptian trademark register.
-- [ ] Before M0 implementation, review the full Git history, GitHub Actions logs, and dependency licenses for secrets or unsuitable content; then make the repository public (review the exact visibility change at that time).
+- [x] Initial M0 full-history, available Actions-log and dependency reviews are recorded at specific snapshots; the owner made the source repository public on 2026-12-30. See `docs/repository-safety-review.md` and `docs/m0-dependency-review.md` for scope and limits.
+- [ ] Refresh the full-history and available Actions-log review against a current tree; recorded scans do not cover later commits, expired logs, or inaccessible refs.
 - [ ] Before shops install Dukkana, decide whether Windows installation must work without internet; M0 uses the default WebView2 bootstrapper.
 - [ ] Before alpha validation, verify Windows 10 22H2 and macOS 13.3 minimums where suitable devices are available; GitHub CI cannot prove these minimums.
 - [x] Prototype comparison (done: React + Tauri 2 was chosen over Flutter; details in ADR 0002).
 - [ ] Before alpha validation, perform visual and by-eye motion checks on macOS and Windows in Parallels; get a real x64 machine for performance measurements before M3 or M4.
-- [ ] After M0: a short spike of Tauri 2 mobile on Android (about 2 days, provisional) to prove build, runtime, and CI before any mobile feature starts.
+- [ ] After M0: a short spike of Tauri 2 mobile on Android (3–5 working days, provisional) to prove build, runtime, and CI before any mobile feature starts.
 - [ ] Before alpha validation, test real offline startup and actual OS reduced-motion behavior on Windows and macOS with multiple testers; the earlier prototype motion was never checked with a screen recording.
 - [ ] `/setup-matt-pocock-skills` (tracker: GitHub Issues, labels, where the docs live).
 - [x] M0: run `/grill-with-docs`; agreed scope and acceptance criteria are tracked in [GitHub issue #5](https://github.com/majedsiefalnasr/dukkana/issues/5). Next: turn the agreed scope into a spec and vertical tickets.
