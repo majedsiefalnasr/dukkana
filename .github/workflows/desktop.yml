@@ -21,12 +21,17 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          files=$(git diff --name-only "$BASE" HEAD)
-          if printf '%s\n' "$files" | grep -Ev '^(docs/|LICENSE$|.*[.]md$)' | grep -q .; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
+          if ! git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/changed-files"; then
+            exit 1
           fi
+          code=false
+          while IFS= read -r -d '' file; do
+            if [[ "$file" != docs/* && "$file" != LICENSE && "$file" != *.md ]]; then
+              code=true
+              break
+            fi
+          done < "$RUNNER_TEMP/changed-files"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
   windows:
     name: Windows x64 build and smoke
