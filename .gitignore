@@ -5,6 +5,8 @@ coverage/
 /src-tauri/target/
 /src-tauri/gen/
 /measure-run.json
+/measure-run.json.partial
+/measure-run.json*.tmp
 
 # Environment and machine-local configuration
 .env

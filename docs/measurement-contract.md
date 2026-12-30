@@ -11,6 +11,9 @@ dukkana --measure --measure-out report.json
 # From process start: one launch, or the ten-launch average
 node scripts/run-measure.mjs <app executable> --out measure-run.json
 node scripts/run-measure.mjs <app executable> --launches 10 --out measure-run.json
+
+# After an interruption, continue from measure-run.json.partial
+node scripts/run-measure.mjs <app executable> --launches 10 --out measure-run.json --resume
 ```
 
 On macOS, pass the binary inside the bundle: `Dukkana.app/Contents/MacOS/dukkana`.
@@ -24,6 +27,14 @@ On macOS, pass the binary inside the bundle: `Dukkana.app/Contents/MacOS/dukkana
 Exit codes: `0` report written, `1` measurement failed (reason on stderr), `2` invalid flags.
 
 Keep the screen unlocked and the window visible. A webview that is not drawn may stop delivering frames. A missing frame times out after one second, and the native watchdog also bounds readiness and the scenario. Incomplete runs exit with `1`.
+
+You can work alongside Dukkana if it stays visible and receives no input, including pointer movement over the window. Leave space for each new window. Each launch can change focus. A hidden or fully covered webview may stop drawing even on an unlocked Mac. Other work can affect the timings. The runner starts the executable directly to time process creation and does not force activation.
+
+### Interrupted batches
+
+The runner records each attempt and saves each validated report and startup time in `<out>.partial` before printing `Ready`. It stops at a failed launch. Once the runner has exited, use the same command with `--resume` on the same machine and boot. The runner checks the executable path, size and modification time, options and saved samples. A failed first launch after boot cannot be repeated. For a fresh batch use a different `--out`.
+
+The final JSON replaces `<out>` only when all requested samples are saved. The runner then removes the checkpoint. A resumed batch that combines samples from different invocations preserves all completed timings and leaves the ten-launch average unmeasured.
 
 ## What one run does
 
@@ -101,9 +112,11 @@ Recording starts in a delivered animation callback before the first toggle. An i
 |---|---|
 | `schemaVersion` | `1` |
 | `startup.measuredFrom` | `process_spawn` |
-| `startup.averageOfTenLaunches` | `measured` only with `--launches 10`, otherwise `not_measured` |
+| `attempts` | All launch attempts, including failed or interrupted attempts and any separate first launch |
+| `startup.completedLaunchesMs` | One time per entry in `reports`, in completion order |
+| `startup.averageOfTenLaunches` | `measured` only for ten consecutive completed launches within one invocation, otherwise `not_measured` |
 | `startup.firstLaunchAfterBoot` | `measured` only with `--first-after-boot`, otherwise `not_measured`. Never part of the average |
-| `startup.consecutiveLaunchesMs` | Each launch in the average |
+| `startup.consecutiveLaunchesMs` | Times from the last uninterrupted sequence, excluding the first launch after boot |
 | `systemUptimeSeconds` | Uptime when the run began. The runner cannot tell whether the app already ran since boot, so check this against the claim |
 | `firstLaunchReport`, `reports` | The app reports described above |
 

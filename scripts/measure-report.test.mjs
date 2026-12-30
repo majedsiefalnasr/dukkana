@@ -1,3 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { summarizeStartup, validateReport, validateFullReport } from './measure-report.mjs';
 
@@ -138,6 +142,133 @@ describe('validateReport', () => {
       motion: { ...motion, shareAtOrBelow20Ms: 0.1, maxIntervalMs: 900, targetMet: false },
     });
     expect(validateReport(report)).toEqual([]);
+  });
+});
+
+// The stand-in executable uses a POSIX shebang. It never starts a GUI.
+describe.skipIf(process.platform === 'win32')('measurement runner', () => {
+  function fixture({ onTestFinished }, { failOn = 2, report = macReport(), launches = 10 } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'measure-test-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const app = join(dir, 'app.cjs');
+    const out = join(dir, 'result.json');
+    writeFileSync(app, `#!/usr/bin/env node
+const fs = require('node:fs');
+const counter = __filename + '.count';
+const attempt = fs.existsSync(counter) ? Number(fs.readFileSync(counter)) + 1 : 1;
+fs.writeFileSync(counter, String(attempt));
+if (attempt === ${failOn}) {
+  console.error('No animation frame arrived within one second (readiness; visibility=hidden; focus=false)');
+  process.exit(1);
+}
+console.log('DUKKANA_MEASURE_READY');
+const report = ${JSON.stringify(report)};
+if (attempt !== 1) report.startup.readinessMs = attempt;
+fs.writeFileSync(process.argv[process.argv.indexOf('--measure-out') + 1], JSON.stringify(report));
+`, { mode: 0o755 });
+    const runner = join(import.meta.dirname, 'run-measure.mjs');
+    const args = [runner, app, '--out', out];
+    if (launches !== 1) args.push('--launches', String(launches));
+    return {
+      app,
+      out,
+      run: (...extra) => spawnSync(process.execPath, [...args, ...extra], { encoding: 'utf8' }),
+      checkpoint: () => JSON.parse(readFileSync(`${out}.partial`, 'utf8')),
+      result: () => JSON.parse(readFileSync(out, 'utf8')),
+    };
+  }
+
+  it('still writes a single full report by default and leaves it intact on later failure', (context) => {
+    const { run, result, checkpoint } = fixture(context, { launches: 1 });
+    expect(run().status).toBe(0);
+    const previous = result();
+    expect(previous.reports).toEqual([macReport()]);
+    expect(previous.startup.averageOfTenLaunches.status).toBe('not_measured');
+    expect(run().status).toBe(1);
+    expect(result()).toEqual(previous);
+    expect(checkpoint()).toMatchObject({ attempts: 1, samples: [] });
+  });
+
+  it('keeps a validated sample when the next launch is hidden', (context) => {
+    const { run, checkpoint } = fixture(context);
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('ms after process start');
+    expect(result.stderr).toContain('visibility=hidden');
+    expect(checkpoint()).toMatchObject({ attempts: 2, samples: [{ readinessMs: expect.any(Number), report: macReport() }] });
+    expect(result.stderr).toContain('1/10');
+    expect(result.stderr).toContain('--resume');
+  });
+
+  it('resumes with only the nine missing samples and reports the gap', (context) => {
+    const { run, checkpoint, result } = fixture(context);
+    expect(run().status).toBe(1);
+    const [first] = checkpoint().samples;
+    const resumed = run('--resume');
+    expect(resumed.status, resumed.stderr).toBe(0);
+    const { attempts, reports, startup } = result();
+    expect(attempts).toBe(11);
+    expect(reports.map((r) => r.startup.readinessMs)).toEqual([812.4, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(startup.completedLaunchesMs[0]).toBe(first.readinessMs);
+    expect(startup.completedLaunchesMs).toHaveLength(10);
+    expect(startup.consecutiveLaunchesMs).toEqual(startup.completedLaunchesMs.slice(1));
+    expect(startup.averageOfTenLaunches).toEqual({ status: 'not_measured', readinessMs: null });
+    expect(resumed.stdout).toContain('not consecutive');
+    expect(() => checkpoint()).toThrow(/ENOENT/);
+  });
+
+  it('refuses to overwrite a partial run or resume it with different settings or a rebuilt app', (context) => {
+    const { app, run, checkpoint } = fixture(context);
+    expect(run().status).toBe(1);
+    const saved = checkpoint();
+    expect(run().stderr).toContain('--resume');
+    expect(run('--resume', '--idle-ms', '0').stderr).toContain('does not match');
+    expect(run('--resume', '--first-after-boot').stderr).toContain('does not match');
+    writeFileSync(app, '\n', { flag: 'a' });
+    expect(run('--resume').stderr).toContain('does not match');
+    expect(checkpoint()).toEqual(saved);
+  });
+
+  it('never repeats a failed first launch after boot', (context) => {
+    const { run, checkpoint } = fixture(context, { failOn: 1 });
+    const failed = run('--first-after-boot');
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain('cannot repeat');
+    expect(run('--resume', '--first-after-boot').stderr).toContain('cannot repeat');
+    expect(checkpoint()).toMatchObject({ attempts: 1, first: null, samples: [] });
+  });
+
+  it('preserves the first launch separately when all ten normal launches occur after resume', (context) => {
+    const { run, checkpoint, result } = fixture(context);
+    expect(run('--first-after-boot').status).toBe(1);
+    const { first } = checkpoint();
+    const resumed = run('--resume', '--first-after-boot');
+    expect(resumed.status, resumed.stderr).toBe(0);
+    const { attempts, firstLaunchReport, reports, startup } = result();
+    expect(attempts).toBe(12);
+    expect(firstLaunchReport).toEqual(first.report);
+    expect(startup.firstLaunchAfterBoot.readinessMs).toBe(first.readinessMs);
+    expect(reports).toHaveLength(10);
+    expect(startup.consecutiveLaunchesMs).toHaveLength(10);
+    expect(startup.averageOfTenLaunches.status).toBe('measured');
+  });
+
+  it('rechecks the stored reports and launch timings before adding samples', (context) => {
+    const { out, run, checkpoint } = fixture(context);
+    expect(run().status).toBe(1);
+    const saved = checkpoint();
+    for (const change of [
+      { readinessMs: -1 },
+      { report: macReport({ idleMs: 0, idleRequirementMet: false }) },
+      { report: { ...macReport(), motion: { ...macReport().motion, visibleThroughout: false } } },
+    ]) {
+      const invalid = { ...saved, samples: [{ ...saved.samples[0], ...change }] };
+      writeFileSync(`${out}.partial`, JSON.stringify(invalid));
+      const resumed = run('--resume');
+      expect(resumed.status).toBe(1);
+      expect(resumed.stderr).toContain('Invalid checkpoint');
+      expect(checkpoint()).toEqual(invalid);
+    }
   });
 });
 
