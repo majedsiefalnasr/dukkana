@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -227,6 +227,26 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--measure-out') + 1], JSON.s
     writeFileSync(app, '\n', { flag: 'a' });
     expect(run('--resume').stderr).toContain('does not match');
     expect(checkpoint()).toEqual(saved);
+  });
+
+  it('resumes an initial first-after-boot checkpoint before a launch starts', (context) => {
+    const { app, out, run, checkpoint } = fixture(context);
+    const { size, mtimeMs } = statSync(app);
+    writeFileSync(`${out}.partial`, JSON.stringify({
+      schemaVersion: 1,
+      options: { executable: app, size, mtimeMs, target: 10, idleMs: 30000, firstAfterBoot: true },
+      systemUptimeSeconds: 1,
+      attempts: 0,
+      consecutiveStart: 0,
+      first: null,
+      samples: [],
+    }));
+
+    const resumed = run('--resume', '--first-after-boot');
+
+    expect(resumed.status).toBe(1);
+    expect(resumed.stderr).not.toContain('cannot repeat');
+    expect(checkpoint()).toMatchObject({ attempts: 2, first: { readinessMs: expect.any(Number) } });
   });
 
   it('never repeats a failed first launch after boot', (context) => {

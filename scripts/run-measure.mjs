@@ -111,7 +111,7 @@ async function loadRun() {
       throw new Error('Checkpoint does not match this executable or these options. Choose another --out to start fresh.');
     }
     const { attempts, first, samples, consecutiveStart, systemUptimeSeconds } = saved;
-    if (options.firstAfterBoot && !first) throw new Error(FIRST_FAILED);
+    if (options.firstAfterBoot && attempts > 0 && !first) throw new Error(FIRST_FAILED);
     if (saved.schemaVersion !== 1 || !Array.isArray(samples) || samples.length > target ||
         !Number.isSafeInteger(attempts) || attempts < samples.length + Number(first !== null) ||
         !Number.isSafeInteger(consecutiveStart) || consecutiveStart < 0 || consecutiveStart > samples.length ||
@@ -142,12 +142,15 @@ try {
   // A resumed batch cannot establish continuity with earlier launches.
   if (state.samples.length < target) state.consecutiveStart = state.samples.length;
   while (state.samples.length < target) {
-    state.attempts += 1;
-    await save(checkpoint, state);
+    const nextAttempt = { ...state, attempts: state.attempts + 1 };
+    await save(checkpoint, nextAttempt);
+    state = nextAttempt;
     const sample = await launch(directory);
-    if (values['first-after-boot'] && !state.first) state.first = sample;
-    else state.samples.push(sample);
-    await save(checkpoint, state);
+    const nextState = values['first-after-boot'] && !state.first
+      ? { ...state, first: sample }
+      : { ...state, samples: [...state.samples, sample] };
+    await save(checkpoint, nextState);
+    state = nextState;
     console.log(`Ready ${sample.readinessMs.toFixed(0)} ms after process start`);
   }
 
@@ -177,7 +180,7 @@ try {
   }
   if (state) {
     console.error(`${state.samples.length}/${target} samples completed. Attempts: ${state.attempts}.`);
-    if (values['first-after-boot'] && !state.first) console.error(FIRST_FAILED);
+    if (values['first-after-boot'] && state.attempts > 0 && !state.first) console.error(FIRST_FAILED);
     else console.error(`Run the same command with --resume to continue from ${checkpoint}`);
   }
   process.exitCode = 1;
