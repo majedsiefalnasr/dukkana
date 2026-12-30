@@ -28,8 +28,8 @@
 
 ## Two locked Rust packages
 
-- [matchit 0.8.4](https://static.crates.io/crates/matchit/matchit-0.8.4.crate): `MIT AND BSD-3-Clause`. Retain both `LICENSE` (Ibraheem Ahmed) and `LICENSE.httprouter` (Julien Schmidt), including the latter's binary notice and non-endorsement conditions.
-- [serde_urlencoded 0.7.1](https://static.crates.io/crates/serde_urlencoded/serde_urlencoded-0.7.1.crate): literal `MIT/Apache-2.0` in both manifests. `README.md` explicitly says “either” and “at your option”; `LICENSE-MIT` and `LICENSE-APACHE` are present. The README resolves the slash, not which option the project elects.
+- [matchit 0.8.4](https://static.crates.io/crates/matchit/matchit-0.8.4.crate): `MIT AND BSD-3-Clause`. Retain both `LICENSE` (Ibraheem Ahmed) and `LICENSE.httprouter` (Julien Schmidt), including the latter's binary notice and non-endorsement conditions. Byte-identical package copies are in [the source-tree notice files](../third-party-licenses/matchit-0.8.4-MIT.txt) and [the BSD-3-Clause text](../third-party-licenses/matchit-0.8.4-BSD-3-Clause.txt).
+- [serde_urlencoded 0.7.1](https://static.crates.io/crates/serde_urlencoded/serde_urlencoded-0.7.1.crate): literal `MIT/Apache-2.0` in both manifests. `README.md` explicitly says “either” and “at your option”; both `LICENSE-MIT` and `LICENSE-APACHE` are copied into [source-tree notice files](../third-party-licenses/serde_urlencoded-0.7.1-MIT.txt) and [the Apache-2.0 text](../third-party-licenses/serde_urlencoded-0.7.1-Apache-2.0.txt), without electing one. These copies do not establish inclusion in a binary distribution.
 
 ## Private vulnerability reporting
 
