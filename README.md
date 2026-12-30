@@ -35,7 +35,7 @@ The simulations are compiled only with the `desktop-e2e` feature, and release bi
 
 For actual OS preference evidence, enable/disable the native reduced-motion setting on an interactive test desktop and set `DUKKANA_E2E_EXPECT_REDUCED_MOTION` to `true`/`false` before each run. For actual offline startup, disconnect external network interfaces (keep loopback available) and append `--offline` to the test command; it checks OS network interfaces before and after real launches and refuses to pass on a connected desktop. Actual network disconnect and both native motion settings on Windows and macOS remain evidence gaps for the M0 closing review (#13) until verified on suitable desktops.
 
-The pinned test-only Rust plugin and WebdriverIO are MIT-licensed. The `css-value@0.0.1` transitive npm package has no license metadata, but its installed `Readme.md` contains the MIT license. Other resolved test dependencies include permissive and existing compatible licenses; they are not part of the release feature set.
+The pinned test-only Rust plugin and WebdriverIO are outside the release dependency graph. The [third-party license evidence](docs/third-party-licenses/README.md) and [post-#8 npm inventory](docs/third-party-licenses/npm-post8-inventory.md) distinguish runtime, build and WebdriverIO-only packages and record metadata conflicts, embedded notices and unavailable package files. They are evidence for review, not a legal compatibility conclusion or permission to redistribute test tooling.
 
 ## Contributing safely
 
