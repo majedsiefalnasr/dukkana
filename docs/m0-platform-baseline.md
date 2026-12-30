@@ -1,0 +1,55 @@
+# M0 platform baseline — evidence and remaining checks
+
+Date: 2026-12-30. Scope: [#13](https://github.com/majedsiefalnasr/dukkana/issues/13), under [#7](https://github.com/majedsiefalnasr/dukkana/issues/7). Source decisions: [ADR 0002](adr/0002-ui-stack-react-tauri.md), [ADR 0004](adr/0004-m0-ci-and-measurement.md), [M0 research](research/m0-technical-foundation.md), [PLAN](PLAN.md) and the [measurement contract](measurement-contract.md). This record is evidence, not an assertion that M0 is accepted.
+
+## Automated evidence (completed)
+
+The [desktop workflow run 52673016221](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221) succeeded for `d1fa037a570efd9dbbb1de66b07baf666e72c565` (#11), the same source tree as the integration merge `45c2995`. The run included Windows x64 build/smoke, macOS universal build, native smoke on both macOS architectures, and separate native E2E builds for Windows and both macOS architectures. Downloaded measurement reports and checked the job logs. The original artifacts have limited retention; the following is an aggregate record, not a copy of the raw reports or logs.
+
+| Release report artifact | Runner / running binary | OS reported | Spawn to readiness (ms) | Memory at 30 s idle | Callback intervals ≤20 ms / max (ms) / target |
+|---|---|---|---:|---|---|
+| `windows-x64` | Windows hosted x64 / x86_64 | 10.0.26100 (Windows 11) | 850.96 | 69,701,632 bytes private working set, 6 processes | 100% / 17.5 / met |
+| `macos-arm64-measurement` | macos-15 / aarch64 | 15.8.3 | 361.46 | Unavailable, 30,006 ms idle | 90.91% / 32 / not met |
+| `macos-x86_64-measurement` | macos-15-intel / x86_64 | 15.8.3 | 975.71 | Unavailable, 30,042 ms idle | 0% / 100 / not met |
+
+All three reports: version 0.1.0, release profile, one launch, `process_spawn`, first-after-boot and ten-launch average both `not_measured`, idle requirement met, `reduceMotion: true`, visible throughout, zero discarded intervals. Windows idle was 30,000 ms. The measurements describe hosted runner conditions, not the reference shop device or an owner's desktop. Readiness includes synthetic input, not physical input. The motion values are callback intervals, not displayed-frame times; the missed macOS targets warrant inspection, not a conclusion that visible jank occurred. The native reduced preference was true on all runners; these smoke measurements are not normal-motion visual validation.
+
+Native E2E log evidence from the same run (test builds, not shipped binaries):
+
+| Job | Simulated reduced=true (samples / maximum active animations) | Simulated reduced=false | Native preference=true |
+|---|---:|---:|---:|
+| [Windows](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583056) | 28 / 0 | 28 / 2 | 28 / 0 |
+| [macOS Intel](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583073) | 15 / 0 | 15 / 2 | 14 / 0 |
+| [macOS ARM](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583265) | 26 / 0 | 26 / 2 | 26 / 0 |
+
+All three logs report passing native locale, mirroring, persistence, corrupt store and digits checks, and native motion preference checks. All report passing simulated offline shell and restart with native external CONNECT rejected by a loopback proxy. This is useful WebKit/WebView2 runtime evidence, but no physical network disconnection, actual OS preference toggle or by-eye observation was recorded. The native preference observed in CI was reduced=true only. No screenshots, proxy simulation or DOM samples substitute for an owner's visual review.
+
+## Available Mac (attempted; no valid timing result)
+
+- Physical development Mac, model Mac15,6, Apple M3 Pro, 11 CPU cores, 18 GiB RAM; arm64, macOS 27.3 (26C62). The console had a logged-in user, WindowServer and a GUI bootstrap, but these checks alone do not establish an unlocked/visible app window.
+- Source `45c2995`, app 0.1.0; built locally with `pnpm install --offline --frozen-lockfile` and `pnpm tauri build --bundles app` using the installed stable arm64 Rust toolchain. Build succeeded; executable was Mach-O arm64, SHA-256 `c6450a947eb908a0325a447f03344c3c89328fd44bde5ccf0489fb156f0cba0f` (identifies this build only).
+- Attempted the contract runner: `node scripts/run-measure.mjs src-tauri/target/release/bundle/macos/Dukkana.app/Contents/MacOS/dukkana --out <temporary-report>`. It exited 1 before readiness: `No animation frame arrived within one second (readiness; visibility=hidden; focus=false)`. No valid startup, memory or motion report; do not treat the failed attempt as a timing sample. The ten-launch sequence was not started after this failure. No first-after-boot attempt was made, and no reboot was performed.
+- Physical footprint remains unavailable. The measurement contract records the earlier attribution investigation on macOS 27.3: WebKit GPU, WebContent and Networking helpers were parented by PID 1, so `footprint --targetChildren` omitted them; PID-difference attribution can count unrelated WebViews. No reliable attribution or fresh manual footprint figure was established in this attempt. Neither app-only memory nor CI Windows private working set substitutes for it.
+
+With the owner present, keep the screen unlocked and the window visible, and re-run the full-idle command above. Then run `node scripts/run-measure.mjs <bundle executable> --launches 10 --idle-ms 0 --out <temporary-report>` for ten consecutive startup measurements (not 30-second memory samples), or omit `--idle-ms 0` for full samples. Use `--first-after-boot` only when the owner confirms this is the first launch of the app since actual boot; record that launch separately. Keep raw reports outside the repository and add the resulting aggregate and limitations here. If a quiet-machine external footprint sample is attempted, follow the attribution instructions in the contract and label it manual, not measured.
+
+## Windows / visual and minimum-platform checks (remaining)
+
+Parallels CLI exists locally, but read-only `prlctl list -a -o status,os` exited 7 (failed to initialize Parallels Desktop in unattended mode). VM inventory, availability and guest OS could not be verified; no VM was started or stopped and no initialization/security/network/preferences were changed. This is not evidence that a VM does not exist. An Apple Silicon Windows ARM guest may support a visual review, but even if it runs the x64 app by emulation, it is not x64 performance evidence.
+
+| Check | Status / next evidence |
+|---|---|
+| macOS WebKit shell and motion by eye | Not performed; owner to inspect built release, Arabic RTL and English LTR, navigation and transition in normal/reduced motion. |
+| Windows WebView2 shell and motion by eye in Parallels | Not performed; owner to provide available interactive guest and inspect equivalent shell and transition. |
+| Native offline and OS reduced-motion behavior on both platforms | Native E2E simulations and observed preference are recorded above; actual disconnect/reconnect, preference changes and visible behavior still need owner-authorized interactive checks. |
+| Windows 10 22H2 minimum OS runtime | Unavailable; no suitable verified device. Windows CI build 26100 is not Windows 10 22H2. |
+| macOS 13.3 minimum OS runtime | Unavailable; local 27.3 and CI 15.8.3 do not exercise it. |
+| Local Mac startup, including ten consecutive launches and first after boot | Blocked by hidden WebView; retry as described above. |
+| Local Mac memory | Unavailable; reliable helper attribution unresolved. |
+| Core i3 x64 Shop Computer (4–8 GB RAM) | Not tested; require real x64 reference hardware before M3/M4, per ADR 0002/0004. Neither this Mac nor a Windows ARM VM qualifies. |
+
+The startup (<2 s), motion and provisional memory targets are not CI gates or transferable between these platforms. Windows private working set and macOS physical footprint differ; do not compare their numbers. The default WebView2 bootstrapper's offline-installation decision remains separate from offline shell runtime.
+
+## Close-out gates
+
+The automated #11 evidence is recorded; visual review, actual native settings/offline checks, minimum-OS checks where suitable machines exist, and local measurement gaps remain explicit. #13 is not fully accepted. [#12](https://github.com/majedsiefalnasr/dukkana/issues/12) is a separate blocking dependency: unresolved license and private vulnerability-reporting decisions must be settled before acceptance/publication. This document neither changes those decisions nor authorizes publication.
