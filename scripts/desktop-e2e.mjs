@@ -9,8 +9,8 @@ import { remote } from 'webdriverio';
 
 const binary = resolve(process.argv[2]);
 const contents = await readFile(binary);
-for (const marker of ['TAURI_WEBDRIVER_PORT', '/session/{session_id}/actions']) {
-  assert(contents.includes(marker), `Test binary lacks embedded driver marker: ${marker}`);
+for (const marker of ['TAURI_WEBDRIVER_PORT', '/session/{session_id}/actions', 'DUKKANA_E2E_SIMULATE_MOTION', 'DUKKANA_E2E_OFFLINE_PROXY_PORT']) {
+  assert(contents.includes(marker), `Test binary lacks test-only marker: ${marker}`);
 }
 const windows = process.platform === 'win32';
 assert(windows || process.platform === 'darwin', 'Native desktop runner required');
@@ -45,9 +45,12 @@ async function portForTest() {
   return port;
 }
 
-async function withApp(check) {
+async function withApp(check, simulation = {}) {
   const port = await portForTest();
-  const child = spawn(binary, [], { env: { ...process.env, TAURI_WEBDRIVER_PORT: String(port) }, stdio: 'inherit' });
+  const env = { ...process.env, TAURI_WEBDRIVER_PORT: String(port) };
+  delete env.DUKKANA_E2E_OFFLINE_PROXY_PORT;
+  delete env.DUKKANA_E2E_SIMULATE_MOTION;
+  const child = spawn(binary, [], { env: { ...env, ...simulation }, stdio: 'inherit' });
   const stopped = new Promise((done) => child.once('close', done));
   child.once('error', (error) => console.error(error));
   let browser;
@@ -89,8 +92,8 @@ async function assertDigits(browser) {
 }
 
 async function assertTransition(browser, reduced) {
-  // No mocked preferences. Arm observation before the real WebDriver click;
-  // the new keyed view may finish its entrance before the click command returns.
+  // Arm observation before the real WebDriver click; the new keyed view
+  // may finish its entrance before the click command returns.
   await browser.execute(() => {
     const selector = '[data-testid="shell-transition"]';
     const previous = document.querySelector(selector);
@@ -142,7 +145,69 @@ async function assertTransition(browser, reduced) {
   console.log(`Transition evidence: ${samples.length} samples, reduced=${reduced}, active animations=${Math.max(...samples.map(({ animations }) => animations))}`);
 }
 
+async function assertSimulatedOffline() {
+  const rejected = [];
+  const proxy = createServer((socket) => {
+    // A real native webview proxy, confined to loopback; never forward traffic.
+    let request = '';
+    socket.setTimeout(5000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.on('data', (chunk) => {
+      request += chunk;
+      if (!request.includes('\r\n')) return;
+      socket.removeAllListeners('data');
+      socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => {
+        rejected.push(request.split('\r\n')[0]);
+      });
+    });
+  });
+  await new Promise((done, fail) => proxy.once('error', fail).listen(0, '127.0.0.1', done));
+  const simulation = { DUKKANA_E2E_OFFLINE_PROXY_PORT: String(proxy.address().port) };
+  try {
+    await withApp(async (browser) => {
+      await localeIs(browser, expected);
+      await browser.$(`#lang-${other}`).click();
+      await localeIs(browser, other);
+      await assertDigits(browser);
+      await browser.waitUntil(async () => (await readFile(store, 'utf8').then(JSON.parse).catch(() => ({}))).locale === other);
+    }, simulation);
+    await withApp(async (browser) => {
+      await localeIs(browser, other);
+      await browser.$('#nav-status').click();
+      assert.equal(await browser.$('#nav-status').getAttribute('aria-current'), 'page');
+      await assertDigits(browser);
+      await browser.waitUntil(() => browser.execute(() => Array.from(document.fonts)
+        .some((font) => font.family === 'Cairo' && font.status === 'loaded')));
+      // Top-level navigation exercises the native network stack independently
+      // of the app's existing CSP, which already denies cross-origin fetch.
+      await browser.execute(() => {
+        setTimeout(() => location.assign('https://dukkana-offline-probe.invalid/'), 100);
+      });
+      const deadline = Date.now() + 10_000;
+      while (!rejected.some((line) => line.startsWith('CONNECT dukkana-offline-probe.invalid:443 '))) {
+        assert(Date.now() < deadline, 'Native webview did not send the external probe to the rejecting proxy');
+        await delay(100);
+      }
+      console.log('Simulated offline shell and restart passed; native external CONNECT rejected by loopback proxy');
+    }, simulation);
+  } finally {
+    await new Promise((done) => proxy.close(done));
+    await unlink(store).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+  }
+}
+
 try {
+  await assertSimulatedOffline();
+  for (const reduced of [true, false]) {
+    await withApp(async (browser) => {
+      await localeIs(browser, expected);
+      assert.equal(await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches), reduced);
+      assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(reduced));
+      assert.equal(await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'), String(reduced));
+      await assertTransition(browser, reduced);
+      console.log(`Simulated reduced motion: ${reduced}`);
+    }, { DUKKANA_E2E_SIMULATE_MOTION: String(reduced) });
+  }
   await withApp(async (browser) => {
     await localeIs(browser, expected);
     await browser.$(`#lang-${other}`).click();

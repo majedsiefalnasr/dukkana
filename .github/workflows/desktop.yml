@@ -138,4 +138,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.e2e.conf.json
-      - run: node scripts/desktop-e2e.mjs ${{ matrix.binary }}
+      - name: Verify native shell, simulated offline and both motion preferences
+        run: node scripts/desktop-e2e.mjs ${{ matrix.binary }}
