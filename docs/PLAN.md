@@ -26,13 +26,13 @@ These decisions are the initial direction, not final. Before each milestone we r
 | Storage | SQLite + AES-GCM for sensitive fields; key in Keychain (macOS) / DPAPI (Windows) | Simplest start; SQLCipher evaluated in M10 |
 | Performance (acceptance) | Reference device: Core i3 with 4 to 8 GB RAM; startup under 2 seconds; 60 frames per second without jank; memory under 200 MB as a provisional goal with platform-specific metrics | M0 establishes measurable per-platform baselines; callback timing is a motion proxy, and measurements run on x64 hardware for the reference-device decision |
 | Motion rules | Animate only `transform` and `opacity`; respect the OS "reduce motion" setting; test every motion on WebView2 (Windows) and WebKit (macOS) | The two engines render pages slightly differently |
-| Windows test environment | Parallels on Mac for visual checks, builds in CI; performance measured on real x64 hardware | An Apple Silicon VM runs Windows ARM, which is fine for visual checks but not x64 performance |
+| Windows test environment | Builds and automated native checks in CI; visual checks in Parallels are deferred to alpha validation; performance measured on real x64 hardware | An Apple Silicon VM runs Windows ARM, which is visual evidence only and not x64 performance evidence |
 | Development method | Matt Pocock skills (grill-with-docs, then to-spec, to-tickets, tdd, code-review, pr, retro) | Clear vertical tickets |
 
 ## Milestones
 | # | Stage | Estimated working days | Acceptance criteria |
 |---|---|---|---|
-| M0 | Technical foundation only: repository foundation and AGPL-3.0 license, ADRs, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL-capable structure, OS-locale-based Arabic/English setup with persisted user choice, and a performance measurement tool | 8 (provisional) | CI green on Windows x64 and universal macOS; built-app smoke checks pass on Windows and on both Intel and Apple Silicon macOS runners; language switching reverses direction and persists after restart; UI works offline and respects reduced motion; a Mac baseline is recorded; macOS and Windows-in-Parallels visual checks are recorded; target-minimum OS checks are performed where available and any unavailable check remains explicit; no cashier features or business-data storage |
+| M0 | Technical foundation only: repository foundation and AGPL-3.0 license, ADRs, CI (typecheck/test/build for Windows x64 and macOS universal), empty Tauri shell with an RTL-capable structure, OS-locale-based Arabic/English setup with persisted user choice, and a performance measurement tool | 8 (provisional) | CI green on Windows x64 and universal macOS; built-app smoke checks pass on Windows and on both Intel and Apple Silicon macOS runners; language switching reverses direction and persists after restart; native CI E2E covers simulated offline and reduced-motion conditions; CI measurement evidence and all unverified device checks are recorded; no cashier features or business-data storage. Hands-on visual, minimum-OS, real offline, native preference and local Mac baseline checks are alpha validation gates, not M0 completion criteria. |
 | M1 | Server and database: new table design, migrations, Rust server inside Tauri, AES-GCM encryption with a key in Keychain/DPAPI, audit log, backups | 15 | Migration tests and backup restore tests pass |
 | M2 | Security: Argon2id, TOTP and recovery codes, hashed sessions, account lockout and rate limiting, roles and permissions per endpoint | 10 | Every endpoint tested with every role |
 | M3 | Maintenance: device intake, stages as a state machine, spare parts, technician and commission, customer approval, delivery with a code, warranty | 15 | Every stage transition tested |
@@ -54,7 +54,7 @@ M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 �
 - **Memory:** record platform-specific quantities after 30 seconds idle. Windows uses private working set. macOS uses physical footprint measured by an external helper if process attribution proves reliable; otherwise document the metric as unavailable/manual. Do not compare these quantities directly. Keep 200 MB as a provisional goal until platform-specific budgets are reviewed.
 - **Motion:** record `requestAnimationFrame` callback intervals as an approximation, not as displayed-frame times. In the fixed scenario, target 95% at or below 20 ms and no callback interval above 50 ms. Respect OS reduce motion; use OS tracing before M3 or M4 if displayed-frame evidence is needed.
 - The release application exposes `--measure` and writes a JSON report. CI records results without failing on machine-sensitive performance thresholds.
-- The M0 baseline is recorded on the available Mac and is not evidence of performance on the reference shop device. Measure on a real Core i3 x64 device before M3 or M4.
+- The CI measurement reports and unsuccessful local Mac attempts are recorded in [the M0 platform baseline](m0-platform-baseline.md); a complete physical Mac baseline remains an alpha validation gate, including first launch after boot, ten consecutive launches, and the memory-attribution outcome. Measure on a real Core i3 x64 device before M3 or M4.
 
 ## Quality rules
 - Before each milestone, run `/grill-with-docs`, settle its scope, decisions, and acceptance criteria, then write the spec and tickets.
@@ -69,11 +69,11 @@ M0 ← M1 ← M2 ← (M3, M4) ; M5 ← M4 ; M6 ← M3 ; M7 ← M3, M4, M5 ; M9 �
 - [ ] Confirm the "Dukkana" trademark in the Egyptian trademark register.
 - [ ] Before M0 implementation, review the full Git history, GitHub Actions logs, and dependency licenses for secrets or unsuitable content; then make the repository public (review the exact visibility change at that time).
 - [ ] Before shops install Dukkana, decide whether Windows installation must work without internet; M0 uses the default WebView2 bootstrapper.
-- [ ] Before M0 closes, verify the declared Windows 10 22H2 and macOS 13.3 minimums on those OS versions if suitable machines are available; CI runners cannot prove these minimums.
+- [ ] Before alpha validation, verify Windows 10 22H2 and macOS 13.3 minimums where suitable devices are available; GitHub CI cannot prove these minimums.
 - [x] Prototype comparison (done: React + Tauri 2 was chosen over Flutter; details in ADR 0002).
-- [ ] Configure Parallels on Mac for M0 visual checks, and get a real x64 machine for performance measurements before M3 or M4.
+- [ ] Before alpha validation, perform visual and by-eye motion checks on macOS and Windows in Parallels; get a real x64 machine for performance measurements before M3 or M4.
 - [ ] After M0: a short spike of Tauri 2 mobile on Android (about 2 days, provisional) to prove build, runtime, and CI before any mobile feature starts.
-- [ ] Check M0 motion by eye on Windows and macOS; the earlier prototype motion was never checked with a screen recording.
+- [ ] Before alpha validation, test real offline startup and actual OS reduced-motion behavior on Windows and macOS with multiple testers; the earlier prototype motion was never checked with a screen recording.
 - [ ] `/setup-matt-pocock-skills` (tracker: GitHub Issues, labels, where the docs live).
 - [x] M0: run `/grill-with-docs`; agreed scope and acceptance criteria are tracked in [GitHub issue #5](https://github.com/majedsiefalnasr/dukkana/issues/5). Next: turn the agreed scope into a spec and vertical tickets.
 - [x] M0 primary-source research completed: [technical foundation findings and remaining questions](research/m0-technical-foundation.md).
