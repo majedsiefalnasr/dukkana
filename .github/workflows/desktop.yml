@@ -31,6 +31,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
+      - name: Prevent new formatting exemptions
+        run: node scripts/check-format-baseline.mjs "$BASE"
       - name: Check first-party Markdown diffs
         run: git diff --check "$BASE" HEAD -- '*.md' ':!docs/third-party-licenses/**'
       - name: Select checks from PR target and paths
