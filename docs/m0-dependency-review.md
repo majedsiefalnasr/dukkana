@@ -19,14 +19,14 @@ The runtime production dependency graph (`dependencies`) consists of four packag
 
 All remaining 101 packages are `devDependencies` (Vite 8.4.6, Rolldown 1.6.0, Lightning CSS 1.33.0, TypeScript 5.9.3, Oxlint 1.100.0, Vitest 5.1.2, `@tauri-apps/cli` 2.13.1, and platform bindings).
 
-| Declared expression | Versions | Scope |
-|---|---:|---|
-| `MIT` | 75 | React, Vite, Rolldown, Vitest, Oxlint, and platform bindings |
-| `Apache-2.0 OR MIT` | 13 | `@tauri-apps/api`, `@tauri-apps/cli` 2.13.1, and CLI platform binaries |
-| `Apache-2.0` | 3 | `typescript@5.9.3`, `detect-libc@2.1.2`, `expect-type@1.4.0` |
-| `MPL-2.0` | 12 | `lightningcss@1.33.0` and 11 platform binaries (via `vite`) |
-| `ISC` | 1 | `picocolors@1.1.1` |
-| `BSD-3-Clause` | 1 | `source-map-js@1.3.0` |
+| Declared expression | Versions | Scope                                                                  |
+| ------------------- | -------: | ---------------------------------------------------------------------- |
+| `MIT`               |       75 | React, Vite, Rolldown, Vitest, Oxlint, and platform bindings           |
+| `Apache-2.0 OR MIT` |       13 | `@tauri-apps/api`, `@tauri-apps/cli` 2.13.1, and CLI platform binaries |
+| `Apache-2.0`        |        3 | `typescript@5.9.3`, `detect-libc@2.1.2`, `expect-type@1.4.0`           |
+| `MPL-2.0`           |       12 | `lightningcss@1.33.0` and 11 platform binaries (via `vite`)            |
+| `ISC`               |        1 | `picocolors@1.1.1`                                                     |
+| `BSD-3-Clause`      |        1 | `source-map-js@1.3.0`                                                  |
 
 - **Bundled output notices:** The local Vite build (`dist/assets/index-*.js`) includes Vite's module-preload helper and bundled React/Tauri runtime code, but strips `Copyright` and `@license` comments (`0` occurrences). Ship a separate third-party notices file with any distributed build covering Meta Platforms (React, React DOM, Scheduler), Tauri Apps Contributors (`@tauri-apps/api`), and any emitted Vite/Rolldown helper notices.
 - **Lightning CSS (`MPL-2.0`):** Used only as build tooling via Vite (including macOS arm64/x64 and Windows x64 bindings); not linked into the shipped app. Re-evaluate only if redistributing build tooling itself.
@@ -38,24 +38,24 @@ All remaining 101 packages are `devDependencies` (Vite 8.4.6, Rolldown 1.6.0, Li
 Across the three supported M0 desktop targets (with `--features tauri/custom-protocol`), the union covers **235** unique registry crates on `normal,build` edges and **152** on `normal,no-proc-macro` edges. The remaining **144** lockfile crates are for targets outside M0's Windows x64 / macOS universal scope (Linux GTK/WebKit2GTK/D-Bus, Android JNI/NDK, iOS UIKit, WASI/WASM, EFI) — including `r-efi` (`MIT OR Apache-2.0 OR LGPL-2.1-or-later`), `target-lexicon` (`Apache-2.0 WITH LLVM-exception`), `wasi`/`wasip2`/`wit-bindgen`, `libdbus-sys`/`dbus`, `webkit2gtk`/`gtk`, `libloading`, and `sync_wrapper`.
 
 | Cargo target (`tauri/custom-protocol`) | `normal,build` crates | `normal,no-proc-macro` crates |
-|---|---:|---:|
-| `x86_64-pc-windows-msvc` | 220 | 127 |
-| `x86_64-apple-darwin` | 215 | 131 |
-| `aarch64-apple-darwin` | 215 | 131 |
+| -------------------------------------- | --------------------: | ----------------------------: |
+| `x86_64-pc-windows-msvc`               |                   220 |                           127 |
+| `x86_64-apple-darwin`                  |                   215 |                           131 |
+| `aarch64-apple-darwin`                 |                   215 |                           131 |
 
 Normal edges without procedural macros approximate runtime-linked Rust code, though build scripts and proc macros can emit code into the binary. These graphs were resolved on a macOS arm64 host, not measured from final linked artifacts on native CI runners.
 
 The complete `Cargo.lock` (379 registry crates) groups by manifest `package.license` as follows (each count applies to the expression immediately before it):
 
-| Group | Expressions and counts |
-|---|---|
-| Single permissive | `MIT` 94, `Apache-2.0` 2, `BSD-3-Clause` 2, `ISC` 1, `Zlib` 2, `Unicode-3.0` 18 |
-| Disjunctive choices | `MIT OR Apache-2.0` 168, `Apache-2.0 OR MIT` 34, `Unlicense OR MIT` 4, `0BSD OR MIT OR Apache-2.0` 1, `BSD-3-Clause OR MIT OR Apache-2.0` 2, `CC0-1.0 OR MIT-0 OR Apache-2.0` 1 |
-| Additional choices | `MIT OR Apache-2.0 OR Zlib` 2, `MIT OR Zlib OR Apache-2.0` 2, `Zlib OR Apache-2.0 OR MIT` 15, `MIT OR Apache-2.0 OR LGPL-2.1-or-later` 2 |
-| Legacy slash notation | `MIT/Apache-2.0` 10, `Apache-2.0/MIT` 3, `Apache-2.0 / MIT` 1, `Unlicense/MIT` 2, `BSD-3-Clause/MIT` 1 |
-| With exceptions | `Apache-2.0 WITH LLVM-exception` 1, `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` 3 |
-| Conjunctive (`AND`) | `Apache-2.0 AND MIT` 1, `BSD-3-Clause AND MIT` 1, `(MIT OR Apache-2.0) AND Unicode-3.0` 1 |
-| File-level copyleft | `MPL-2.0` 5 |
+| Group                 | Expressions and counts                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Single permissive     | `MIT` 94, `Apache-2.0` 2, `BSD-3-Clause` 2, `ISC` 1, `Zlib` 2, `Unicode-3.0` 18                                                                                                 |
+| Disjunctive choices   | `MIT OR Apache-2.0` 168, `Apache-2.0 OR MIT` 34, `Unlicense OR MIT` 4, `0BSD OR MIT OR Apache-2.0` 1, `BSD-3-Clause OR MIT OR Apache-2.0` 2, `CC0-1.0 OR MIT-0 OR Apache-2.0` 1 |
+| Additional choices    | `MIT OR Apache-2.0 OR Zlib` 2, `MIT OR Zlib OR Apache-2.0` 2, `Zlib OR Apache-2.0 OR MIT` 15, `MIT OR Apache-2.0 OR LGPL-2.1-or-later` 2                                        |
+| Legacy slash notation | `MIT/Apache-2.0` 10, `Apache-2.0/MIT` 3, `Apache-2.0 / MIT` 1, `Unlicense/MIT` 2, `BSD-3-Clause/MIT` 1                                                                          |
+| With exceptions       | `Apache-2.0 WITH LLVM-exception` 1, `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` 3                                                                                     |
+| Conjunctive (`AND`)   | `Apache-2.0 AND MIT` 1, `BSD-3-Clause AND MIT` 1, `(MIT OR Apache-2.0) AND Unicode-3.0` 1                                                                                       |
+| File-level copyleft   | `MPL-2.0` 5                                                                                                                                                                     |
 
 Key Rust licensing obligations and caveats on supported M0 targets:
 
@@ -89,7 +89,7 @@ The package-level evidence pass is recorded in the [npm inventory](third-party-l
 
 The local frontend build and `vite build --sourcemap` succeeded. The emitted app contains eight Cairo WOFF2 files, generated Tailwind CSS and 13 JavaScript package directories: `@tauri-apps/api`, `@tauri-apps/plugin-os`, `@tauri-apps/plugin-store`, `clsx`, `framer-motion`, `i18next`, `motion-dom`, `motion-utils`, `react`, `react-dom`, `react-i18next`, `scheduler`, and `tailwind-merge`. No copyright/license markers were found in emitted JavaScript or CSS, so their notices cannot be inferred from bundled headers. The eight fonts' exact package OFL-1.1 file remains at [`Cairo-OFL-1.1.txt`](third-party-licenses/Cairo-OFL-1.1.txt).
 
-Two test/tool findings need resolution before claiming the *tooling itself* has complete compatibility and notice coverage: `@pkgjs/parseargs@0.11.0` declares MIT in `package.json` while its package `LICENSE` contains Apache-2.0 text; `cliui@8.0.1` declares ISC while `build/lib/string-utils.js` carries an Artistic-2.0 attribution whose full text was not found in the package. They are WebdriverIO-side, outside the application release graph. Other test-only source material has conditions or provenance to preserve if it is redistributed as tooling: `@promptbook/utils@0.69.5` CC-BY-4.0, `pako@1.0.11` MIT AND Zlib, JSZip's offered MIT option, `compress-commons@7.0.1`'s Apache Commons/OpenJDK-derived logic, and Unicode/test fixtures. `boolbase@1.0.0` (ISC) and `eastasianwidth@0.2.0` (MIT) have no full license text in their supplied packages. The [npm follow-up](third-party-licenses/npm-post8-inventory.md#conflicts-and-missing-evidence) retains the upstream `boolbase` ISC notice, npm's Artistic text referenced by `cliui`, the later `parseargs` MIT correction, and post-release maintainer evidence identifying an MIT notice for Komagata's contributions to unmodified `eastasianwidth@0.2.0`. None of these supplemental files are members of or retroactively change the locked archives. The `eastasianwidth` evidence also does not establish coverage across all contributors or a legal compatibility conclusion.
+Two test/tool findings need resolution before claiming the _tooling itself_ has complete compatibility and notice coverage: `@pkgjs/parseargs@0.11.0` declares MIT in `package.json` while its package `LICENSE` contains Apache-2.0 text; `cliui@8.0.1` declares ISC while `build/lib/string-utils.js` carries an Artistic-2.0 attribution whose full text was not found in the package. They are WebdriverIO-side, outside the application release graph. Other test-only source material has conditions or provenance to preserve if it is redistributed as tooling: `@promptbook/utils@0.69.5` CC-BY-4.0, `pako@1.0.11` MIT AND Zlib, JSZip's offered MIT option, `compress-commons@7.0.1`'s Apache Commons/OpenJDK-derived logic, and Unicode/test fixtures. `boolbase@1.0.0` (ISC) and `eastasianwidth@0.2.0` (MIT) have no full license text in their supplied packages. The [npm follow-up](third-party-licenses/npm-post8-inventory.md#conflicts-and-missing-evidence) retains the upstream `boolbase` ISC notice, npm's Artistic text referenced by `cliui`, the later `parseargs` MIT correction, and post-release maintainer evidence identifying an MIT notice for Komagata's contributions to unmodified `eastasianwidth@0.2.0`. None of these supplemental files are members of or retroactively change the locked archives. The `eastasianwidth` evidence also does not establish coverage across all contributors or a legal compatibility conclusion.
 
 The new runtime crates include MIT-only `os_info@3.15.0` and `nix@0.31.4`, Apache-2.0-only `gethostname@1.1.0`, and packages offering MIT/Apache alternatives. macOS graphs also include `errno@0.3.15` (`MIT OR Apache-2.0`) and `rustix@1.1.7` (`Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`). `tauri-plugin@2.8.1` is a build/proc-macro dependency. Its archive omits standalone license texts, but its `.cargo_vcs_info.json` pins upstream Tauri commit `e8a798648533627cda58889c09ec970a47e56dc8`; the root `LICENSE-MIT` and `LICENSE-APACHE-2.0` at that commit match cached Tauri crate files byte-for-byte (SHA-256 `9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d` and `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594`). The release graph also retains the previously recorded MPL-2.0, Unicode, `AND`, BSD, Zlib and WebView2-specific conditions. These findings do not constitute a legal compatibility conclusion.
 
@@ -99,15 +99,21 @@ The [source inventories](third-party-licenses/) are evidence, not the finished n
 
 At the 2026-12-30 check, `SECURITY.md` named the future private vulnerability-reporting form conditionally and gave authorized collaborators the owner's existing private channel. The repository was private at that check, and the GitHub private-vulnerability-reporting endpoint returned HTTP 404. This confirmed neither a working form nor the reason for the 404. The owner made the repository public later on 2026-12-30. The current API setting reports `enabled: true`, but no report was submitted, so end-to-end reportability remains unverified.
 
+## Formatting tool added in #25
+
+`prettier@3.10.3` is a development-only formatter. Its npm manifest declares MIT. The npm registry SHA-512 integrity matches the new lock entry. It adds one package version (356 npm versions total) and no transitive lock entries. The updated `pnpm-lock.yaml` has SHA-256 `e55954afe3e272aec1fc0e25ccde3f3315e8d2a89529b2dae356f2b8098b2049`. The Rust graph and desktop runtime dependencies are unchanged.
+
+The installed package includes bundled code. Retain both files unchanged if redistributing the tool. The [MIT license](third-party-licenses/npm/prettier-3.10.3-LICENSE) has SHA-256 `b0f2417199889f1c0d28ec4e0244eacf1a15de5819d61f641dd7d8f45153ac9c`. The [bundled dependency notices](third-party-licenses/npm/prettier-3.10.3-THIRD-PARTY-NOTICES.md) have SHA-256 `5321c18612f8d72985609157ad87017df9d344619cb284126611b50a371046f9`. Both copies match the installed files byte for byte.
+
 ## Assets and app icon provenance
 
 `src-tauri/tauri.conf.json` configures three tracked icon files under `src-tauri/icons/` (all introduced in `0db62f7`):
 
-| File | Dimensions / format | SHA-256 |
-|---|---|---|
-| `src-tauri/icons/icon.png` | 512×512, 8-bit RGBA PNG | `3909b9c9a31e22701249611af9fb1972e1d1fde7a26db0d151014f00f69f377c` |
-| `src-tauri/icons/icon.icns` | 1024×1024 max, macOS ICNS | `fa6aba60d9854f90a41f1ef4ecdeb8fdeeabc1941d22c4ca47ca50416fc389cd` |
-| `src-tauri/icons/icon.ico` | 6-entry Windows ICO (up to 256×256) | `2fbcca6bd7ac5805671facd95aaa5da8d400fb625aede1b3fc847fe4ddd2f390` |
+| File                        | Dimensions / format                 | SHA-256                                                            |
+| --------------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| `src-tauri/icons/icon.png`  | 512×512, 8-bit RGBA PNG             | `3909b9c9a31e22701249611af9fb1972e1d1fde7a26db0d151014f00f69f377c` |
+| `src-tauri/icons/icon.icns` | 1024×1024 max, macOS ICNS           | `fa6aba60d9854f90a41f1ef4ecdeb8fdeeabc1941d22c4ca47ca50416fc389cd` |
+| `src-tauri/icons/icon.ico`  | 6-entry Windows ICO (up to 256×256) | `2fbcca6bd7ac5805671facd95aaa5da8d400fb625aede1b3fc847fe4ddd2f390` |
 
 - **Provenance:** Confirmed by the #8 implementer as an original programmatically generated placeholder asset: a transparent 512×512 RGBA PNG with a navy rounded rectangle (`#1f2937`) and white inner border created with Pillow 13.0.0, with `.ico` and `.icns` generated via `pnpm tauri icon src-tauri/icons/icon.png --output src-tauri/icons` (`@tauri-apps/cli` 2.13.1), using no external assets.
 - **Independent verification & limit:** Direct inspection of `icon.png` confirms 512×512 8-bit RGBA (`color_type=6`), no embedded PNG text metadata chunks, and sampled pixel colors matching `#000000(a=0)`, `#1f2937(a=255)`, and `#ffffff(a=255)`. Because the Pillow generator script is not committed in Git, origin rests on the implementer's attestation corroborated by these bytes. At the original #8 snapshot, no additional images, SVGs, or font files were referenced in `index.html` or `src/main.tsx`; the Cairo font assets introduced in #9 are documented in the post-#8 delta above.
@@ -130,7 +136,7 @@ At the 2026-12-30 check, `SECURITY.md` named the future private vulnerability-re
 
 ## Reproducible verification steps and limits
 
-1. **npm lockfile (`0db62f7`):** Enumerate all 105 `packages` entries in `pnpm-lock.yaml`, compare each exact `name@version` `dist.integrity` in local pnpm metadata cache or public npm registry version metadata against the lockfile's SHA-512 integrity, and group by `license`. All 105 matched. *Limit:* validates manifest declarations and integrity metadata without unpacking and auditing every file inside all 105 npm tarballs.
+1. **npm lockfile (`0db62f7`):** Enumerate all 105 `packages` entries in `pnpm-lock.yaml`, compare each exact `name@version` `dist.integrity` in local pnpm metadata cache or public npm registry version metadata against the lockfile's SHA-512 integrity, and group by `license`. All 105 matched. _Limit:_ validates manifest declarations and integrity metadata without unpacking and auditing every file inside all 105 npm tarballs.
 2. **Cargo lockfile (`0db62f7`):** For all 379 registry entries in `src-tauri/Cargo.lock`, read the local `.crate` cache or `https://static.crates.io/crates/{name}/{name}-{version}.crate`, verify SHA-256 against `checksum`, extract `{name}-{version}/Cargo.toml`, and tally `package.license`. All 379 matched. Inspect packaged license/notice files and `.rs` headers for `MPL-2.0`, `AND`, legacy `/`, `crossbeam-channel`, `tao`, and `webview2-com-sys`.
 3. **Supported-platform Cargo graphs:** From `src-tauri/` with Cargo 1.101.0, run for each target (`x86_64-pc-windows-msvc`, `x86_64-apple-darwin`, `aarch64-apple-darwin`), deduplicating by `name version` and excluding `dukkana`:
    ```sh
