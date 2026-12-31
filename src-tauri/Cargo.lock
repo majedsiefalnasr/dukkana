@@ -723,12 +723,15 @@ dependencies = [
 name = "dukkana"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-os",
  "tauri-plugin-store",
  "tauri-plugin-wdio-webdriver",
+ "tokio",
  "webview2-com",
  "windows",
 ]

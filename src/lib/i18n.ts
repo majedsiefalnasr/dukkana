@@ -24,6 +24,12 @@ const resources = {
         title: 'معلومات التشغيل',
         description: 'إعدادات الاتجاه والخط والأرقام المطبقة حالياً.',
       },
+      server: {
+        label: 'الخادم المحلي',
+        loading: 'جارٍ التحقق من حالة الخادم…',
+        running: 'يعمل على هذا الجهاز فقط',
+        unavailable: 'الخادم المحلي غير متاح. أعد تشغيل دكانة للتحقق من جديد.',
+      },
       meta: {
         directionLabel: 'الاتجاه',
         directionValue: 'من اليمين إلى اليسار (RTL)',
@@ -57,6 +63,12 @@ const resources = {
       status: {
         title: 'Runtime Details',
         description: 'Current direction, font, and digit settings.',
+      },
+      server: {
+        label: 'Local server',
+        loading: 'Checking server status…',
+        running: 'Running on this device only',
+        unavailable: 'Local server unavailable. Restart Dukkana to check again.',
       },
       meta: {
         directionLabel: 'Direction',

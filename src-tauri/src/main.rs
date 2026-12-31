@@ -1,8 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod measure;
+mod server;
 
-use std::time::Instant;
+use std::{sync::Mutex, time::Instant};
+use tauri::Manager;
+
+type EmbeddedServer = Mutex<Option<server::Server>>;
+
+#[tauri::command]
+fn server_status(server: tauri::State<EmbeddedServer>) -> server::ServerStatus {
+    server
+        .lock()
+        .expect("server state poisoned")
+        .as_ref()
+        .map_or(server::ServerStatus::Unavailable, server::Server::status)
+}
 
 #[tauri::command]
 fn shell_ready(app: tauri::AppHandle) {
@@ -71,8 +84,10 @@ fn main() {
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .manage(measure::Measurement::new(started, options))
+        .manage(EmbeddedServer::new(None))
         .invoke_handler(tauri::generate_handler![
             shell_ready,
+            server_status,
             measure::measure_requested,
             measure::measure_ready,
             measure::measure_idle_memory,
@@ -80,9 +95,32 @@ fn main() {
             measure::measure_failed
         ])
         .setup(|app| {
+            let server = match tauri::async_runtime::block_on(server::Server::start()) {
+                Ok(server) => Some(server),
+                Err(error) => {
+                    eprintln!(
+                        "embedded loopback server failed to start (kind={:?})",
+                        error.kind()
+                    );
+                    None
+                }
+            };
+            *app.state::<EmbeddedServer>()
+                .lock()
+                .expect("server state poisoned") = server;
             measure::start_watchdog(app.handle());
             Ok(())
         })
-        .run(context)
-        .expect("failed to run Dukkana");
+        .build(context)
+        .expect("failed to build Dukkana")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                let server = app
+                    .try_state::<EmbeddedServer>()
+                    .and_then(|state| state.lock().expect("server state poisoned").take());
+                if let Some(server) = server {
+                    tauri::async_runtime::block_on(server.stop());
+                }
+            }
+        });
 }
