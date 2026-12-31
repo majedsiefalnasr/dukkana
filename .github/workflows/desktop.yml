@@ -2,41 +2,117 @@ name: Desktop
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
 
 jobs:
-  changes:
-    name: Detect code changes
+  quality:
+    name: Format, docs and scoped quality checks
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      release: ${{ steps.scope.outputs.release }}
+      macos_release: ${{ steps.scope.outputs.macos_release }}
+      e2e: ${{ steps.scope.outputs.e2e }}
+      rust: ${{ steps.scope.outputs.rust }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - id: filter
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - name: Prevent new formatting exemptions
+        run: node scripts/check-format-baseline.mjs "$BASE"
+      - name: Check first-party Markdown diffs
+        run: git diff --check "$BASE" HEAD -- '*.md' ':(glob,exclude)docs/third-party-licenses/**/*LICENSE*.md' ':(glob,exclude)docs/third-party-licenses/npm/prettier-3.10.3-THIRD-PARTY-NOTICES.md'
+      - name: Select checks from PR target and paths
+        id: scope
+        shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          TARGET: ${{ github.base_ref }}
         run: |
-          if ! git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/changed-files"; then
-            exit 1
+          set -euo pipefail
+          release=false
+          macos_release=false
+          e2e=false
+          rust=false
+          ui=false
+          tests=none
+          full_suite() {
+            release=true
+            macos_release=true
+            e2e=true
+            rust=true
+            tests=all
+          }
+
+          if [[ "$TARGET" == develop || "$TARGET" == main ]]; then
+            full_suite
+          else
+            # HEAD is the PR merge commit. Count both sides of renames, including deletions.
+            git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/changed-files"
+            while IFS= read -r -d '' file; do
+              case "$file" in
+                docs/*|*.md|LICENSE|.gitignore|.gitattributes|.prettierignore) continue ;;
+                scripts/format-baseline.json) continue ;;
+                .githooks/*|scripts/test-pre-push.sh|.github/workflows/secrets.yml) continue ;; # secret-scan
+                scripts/run-measure.mjs) release=true; macos_release=true; tests=all; continue ;;
+                scripts/desktop-e2e.mjs|src-tauri/tauri.e2e.conf.json) e2e=true; continue ;;
+                src-tauri/Cargo.*) rust=true; release=true; e2e=true; tests=all; continue ;;
+                src-tauri/tauri*.conf.json)
+                  release=true; macos_release=true; tests=all; ui=true; continue ;;
+                package.json|pnpm-lock.yaml)
+                  release=true; e2e=true; tests=all; ui=true; continue ;;
+                .github/workflows/desktop.yml) release=true; tests=all; continue ;;
+                src-tauri/*.rs) rust=true; release=true; e2e=true; continue ;;
+                src-tauri/*) release=true; macos_release=true; continue ;;
+                scripts/smoke-app.mjs|scripts/verify-release.mjs|scripts/measure-report.mjs)
+                  release=true; macos_release=true ;;
+                scripts/*.mjs|src/*.test.*|src/*.spec.*) ;;
+                src/*|public/*|index.html) ui=true ;;
+                tsconfig*.json|vite.config.*|vitest.config.*) tests=all; ui=true ;;
+                *) release=true; tests=all; continue ;;
+              esac
+              if [[ "$tests" == none ]]; then tests=affected; fi
+            done < "$RUNNER_TEMP/changed-files"
           fi
-          code=false
-          while IFS= read -r -d '' file; do
-            if [[ "$file" != docs/* && "$file" != LICENSE && "$file" != *.md ]]; then
-              code=true
-              break
-            fi
-          done < "$RUNNER_TEMP/changed-files"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          printf 'release=%s\nmacos_release=%s\ne2e=%s\nrust=%s\nui=%s\ntests=%s\n' "$release" "$macos_release" "$e2e" "$rust" "$ui" "$tests" | tee -a "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.rust == 'true'
+        with:
+          components: rustfmt
+      - name: Check Rust formatting
+        if: steps.scope.outputs.rust == 'true'
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - name: Lint and typecheck once before building
+        if: steps.scope.outputs.tests != 'none' || steps.scope.outputs.release == 'true' || steps.scope.outputs.macos_release == 'true' || steps.scope.outputs.e2e == 'true'
+        run: |
+          pnpm lint
+          pnpm typecheck
+      - name: Run affected unit tests
+        if: steps.scope.outputs.tests == 'affected'
+        run: pnpm test:affected "$BASE"
+      - name: Run all unit tests
+        if: steps.scope.outputs.tests == 'all'
+        run: pnpm test
+      - name: Build UI when no Tauri build will compile it
+        if: steps.scope.outputs.ui == 'true' && steps.scope.outputs.release == 'false' && steps.scope.outputs.macos_release == 'false' && steps.scope.outputs.e2e == 'false'
+        run: pnpm build:ui
 
   windows:
     name: Windows x64 build and smoke
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: quality
+    if: needs.quality.outputs.release == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -49,11 +125,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+          components: clippy
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Lint Rust when Rust sources changed
+        if: needs.quality.outputs.rust == 'true'
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      - run: pnpm tauri build --config src-tauri/tauri.ci.conf.json --target x86_64-pc-windows-msvc --bundles nsis
       - name: Launch Windows x64 release app
         run: node scripts/smoke-app.mjs src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
       - name: Validate Windows release measurement and driver exclusion
@@ -70,8 +147,8 @@ jobs:
 
   macos-build:
     name: macOS universal build
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: quality
+    if: needs.quality.outputs.macos_release == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -85,10 +162,7 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm tauri build --target universal-apple-darwin --bundles app
+      - run: pnpm tauri build --config src-tauri/tauri.ci.conf.json --target universal-apple-darwin --bundles app
       - name: Package universal app preserving permissions and bundle structure
         run: |
           cd src-tauri/target/universal-apple-darwin/release/bundle/macos
@@ -105,7 +179,8 @@ jobs:
 
   macos-smoke:
     name: macOS ${{ matrix.arch }} smoke
-    needs: macos-build
+    needs: [quality, macos-build]
+    if: needs.quality.outputs.macos_release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -146,8 +221,8 @@ jobs:
 
   desktop-e2e:
     name: Native E2E (${{ matrix.runner }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: quality
+    if: needs.quality.outputs.e2e == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -169,47 +244,38 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.e2e.conf.json
+      - run: pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.e2e.conf.json
       - name: Verify native shell, simulated offline and both motion preferences
         run: node scripts/desktop-e2e.mjs ${{ matrix.binary }}
 
   desktop-required:
     name: Desktop required
     if: always()
-    needs: [changes, windows, macos-build, macos-smoke, desktop-e2e]
+    needs: [quality, windows, macos-build, macos-smoke, desktop-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Validate required job results
         env:
-          CODE: ${{ needs.changes.outputs.code }}
-          CHANGES_RESULT: ${{ needs.changes.result }}
+          RELEASE: ${{ needs.quality.outputs.release }}
+          MACOS_RELEASE: ${{ needs.quality.outputs.macos_release }}
+          E2E: ${{ needs.quality.outputs.e2e }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           MACOS_BUILD_RESULT: ${{ needs.macos-build.result }}
           MACOS_SMOKE_RESULT: ${{ needs.macos-smoke.result }}
           DESKTOP_E2E_RESULT: ${{ needs.desktop-e2e.result }}
+        shell: bash
         run: |
           set -euo pipefail
-          if [[ "$CHANGES_RESULT" != "success" ]]; then
-            echo "Detect code changes did not succeed: $CHANGES_RESULT"
-            exit 1
-          fi
-
-          if [[ "$CODE" == "true" ]]; then
-            for result in "$WINDOWS_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_SMOKE_RESULT" "$DESKTOP_E2E_RESULT"; do
-              if [[ "$result" != "success" ]]; then
-                echo "A required desktop job did not succeed: $result"
-                exit 1
-              fi
-            done
-          elif [[ "$CODE" == "false" ]]; then
-            for result in "$WINDOWS_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_SMOKE_RESULT" "$DESKTOP_E2E_RESULT"; do
-              if [[ "$result" != "skipped" ]]; then
-                echo "A docs-only desktop job had an unexpected result: $result"
-                exit 1
-              fi
-            done
-          else
-            echo "Detect code changes returned an unexpected value: $CODE"
-            exit 1
-          fi
+          require_result() {
+            case "$2:$3" in
+              true:success|false:skipped) return 0 ;;
+              *) printf '%s: selected=%s, result=%s\n' "$1" "$2" "$3"; exit 1 ;;
+            esac
+          }
+          require_result quality true "$QUALITY_RESULT"
+          require_result windows "$RELEASE" "$WINDOWS_RESULT"
+          require_result macos-build "$MACOS_RELEASE" "$MACOS_BUILD_RESULT"
+          require_result macos-smoke "$MACOS_RELEASE" "$MACOS_SMOKE_RESULT"
+          require_result desktop-e2e "$E2E" "$DESKTOP_E2E_RESULT"
