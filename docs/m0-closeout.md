@@ -21,15 +21,18 @@ The owner made the source repository public on 2026-12-30. That visibility decis
 The following remain open; none were reported as passed:
 
 **Alpha validation**
+
 - Hands-on WebKit/WebView2 visual and motion review, including normal and reduced motion.
 - Actual offline startup, network disconnect/reconnect, and actual OS reduced-motion changes on Windows and macOS, with multiple testers on representative devices.
 - Runtime checks on Windows 10 22H2 and macOS 13.3 minimum versions.
 - A complete physical Mac baseline: first launch after boot, ten consecutive launches, and reliable physical-footprint attribution or an explicit unavailable/manual result.
 
 **Before M3/M4**
+
 - Performance measurements on a real Core i3 x64 reference computer.
 
 **Before binary distribution, including alpha**
+
 - A self-contained third-party notice bundle, `bundle.resources` mapping, and inspection of final Windows and macOS bundles/installers.
 - Verify application Corresponding Source, including matching source and build/install scripts, and the release source offer where applicable.
 - Resolution of the `WebView2LoaderStatic.lib` AGPL-3.0 Corresponding Source/System Library question, plus exact MSVC runtime and NSIS distribution terms.
@@ -37,6 +40,7 @@ The following remain open; none were reported as passed:
 - `eastasianwidth@0.2.0` is WebdriverIO tooling rather than an app runtime dependency. The retained upstream MIT evidence covers the maintainer's identified contributions, but coverage for all pre-0.2.0 contributors is not established. Issue #12's closure comment recorded this gap among alpha binary-distribution blockers; keep that classification until the owner re-scopes it or contributor coverage is established.
 
 **Repository safety follow-up**
+
 - GitHub's private-vulnerability-reporting API currently reports `enabled: true`. No report was submitted, so end-to-end reportability has not been verified.
 
 See [m0-dependency-review.md](m0-dependency-review.md), [repository-safety-review.md](repository-safety-review.md), [upstream license evidence](third-party-licenses/upstream-license-sources.md), [npm inventory](third-party-licenses/npm-post8-inventory.md), and [research/m0-distribution-gates.md](research/m0-distribution-gates.md) for source evidence and exact open questions. This close-out is not legal advice and grants no binary-distribution clearance.
@@ -47,18 +51,18 @@ The tracking evidence establishes calendar cycle time, not person-days. Issue #7
 
 **Provisional forecast:** estimate one engineer's working days for the scoped milestone work, excluding external review/approval waits and reporting M10's two-week pilot elapsed time separately. The M0 evidence shows that the new stack needs cross-platform build/smoke coverage, native E2E and measurement, plus separate security and license evidence. Those drivers justify a 20–60% planning allowance over the pre-M0 estimates for M1–M4, M7 and M8; 25–75% for M5/M6; and 50–125% for M9/M10. These are explicit judgment ranges, not statistical calibration from M0 cycle time. The estimates assume the current React/Tauri direction and current milestone descriptions.
 
-| Milestone | Previous provisional days | M0-informed working-day range | Main uncertainty |
-|---|---:|---:|---|
-| M1 server and database | 15 | 18–24 | Migration and backup scope, Windows/macOS key-store integration |
-| M2 security | 10 | 12–16 | Threat-model depth, auth and role test matrix |
-| M3 maintenance | 15 | 18–24 | Workflow and approval edges, reference-device performance gate |
-| M4 cashier and inventory | 25 | 30–40 | Data integrity, device/barcode coverage, financial edge cases |
-| M5 cash box and wallets | 12 | 15–20 | Reconciliation and close-out scenarios |
-| M6 customers and messaging | 8 | 10–14 | Android/SMS integration and delivery behavior |
-| M7 reports | 10 | 12–16 | Export fidelity and report validation |
-| M9 release preparation | 10 | 15–22 | Signing, platform installers, notice and update requirements |
-| M10 hardening and launch | 8 | 12–18 | Security/legal review and pilot findings; two-week pilot elapsed separately |
-| M8 branches (v2) | 20 | 24–32 | Sync conflict model and multi-device validation |
+| Milestone                  | Previous provisional days | M0-informed working-day range | Main uncertainty                                                            |
+| -------------------------- | ------------------------: | ----------------------------: | --------------------------------------------------------------------------- |
+| M1 server and database     |                        15 |                         18–24 | Migration and backup scope, Windows/macOS key-store integration             |
+| M2 security                |                        10 |                         12–16 | Threat-model depth, auth and role test matrix                               |
+| M3 maintenance             |                        15 |                         18–24 | Workflow and approval edges, reference-device performance gate              |
+| M4 cashier and inventory   |                        25 |                         30–40 | Data integrity, device/barcode coverage, financial edge cases               |
+| M5 cash box and wallets    |                        12 |                         15–20 | Reconciliation and close-out scenarios                                      |
+| M6 customers and messaging |                         8 |                         10–14 | Android/SMS integration and delivery behavior                               |
+| M7 reports                 |                        10 |                         12–16 | Export fidelity and report validation                                       |
+| M9 release preparation     |                        10 |                         15–22 | Signing, platform installers, notice and update requirements                |
+| M10 hardening and launch   |                         8 |                         12–18 | Security/legal review and pilot findings; two-week pilot elapsed separately |
+| M8 branches (v2)           |                        20 |                         24–32 | Sync conflict model and multi-device validation                             |
 
 The resulting M1–M7, M9 and M10 engineering forecast is 142–194 working days, excluding the M10 pilot's elapsed time. The Android spike is 3–5 working days. These ranges replace the old single-number placeholders in [PLAN.md](PLAN.md), but remain a planning recommendation rather than an approved baseline. Capture person-hours by ticket and role, then revise each range during `/grill-with-docs` before its milestone begins.
 
