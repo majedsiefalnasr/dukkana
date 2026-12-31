@@ -1,3 +1,4 @@
 # Generated lockfile and byte-exact third-party evidence.
 /pnpm-lock.yaml
-/docs/third-party-licenses/
+/docs/third-party-licenses/**/*LICENSE*.md
+/docs/third-party-licenses/npm/prettier-3.10.3-THIRD-PARTY-NOTICES.md

@@ -4,18 +4,18 @@ M0 validates Windows x64 and universal macOS builds in pull requests, retains bu
 
 ## Pull request scope (#25)
 
-Every PR runs `secret-scan`, formatting and a first-party Markdown whitespace check. Secret scanning also runs on pushes. PRs targeting `develop` or `main` always run all quality checks, both desktop builds, all smoke checks and all native E2E runners, including for documentation changes. Other targets, including `feature/m0-foundation`, combine the checks selected by both old and new paths. The desktop workflow listens for PR edits to catch base-branch retargets; title or body edits also rerun the same target-scoped checks.
+Every PR runs `secret-scan`, formatting and a first-party Markdown whitespace check. Secret scanning also runs on pushes. PRs targeting `develop` or `main` always run all quality checks, both desktop builds, all smoke checks and all native E2E runners, including for documentation changes. Other targets, including `feature/m0-foundation`, combine the checks selected by both old and new paths. Pull-request edits rerun desktop checks using the current base branch, including when a PR is retargeted.
 
 - Documentation, repository metadata and secret-scan inputs need only the common checks.
 - UI changes and scripts with matching unit tests run Oxlint, TypeScript and affected Vitest tests. Production UI changes also build with Vite. TypeScript and Vite configuration changes run all unit tests.
-- Rust source changes (including `build.rs`) and Cargo changes run rustfmt on Ubuntu and Clippy with warnings denied on Windows. They select the Windows release build and smoke check plus native E2E. Cargo changes also run all unit tests.
+- Rust source files anywhere under `src-tauri` (including `build.rs`, tests and examples) and Cargo changes run rustfmt on Ubuntu and Clippy with warnings denied on Windows. They select the Windows release build and smoke check plus native E2E. Cargo changes also run all unit tests.
 - Changes to `scripts/desktop-e2e.mjs` or `src-tauri/tauri.e2e.conf.json` also select native E2E. Each runner (Windows x64, macOS Apple Silicon and macOS Intel) builds an unbundled app with `--features desktop-e2e` and exercises it with `scripts/desktop-e2e.mjs`.
 - Shared Tauri configuration, native assets, measurement and release verification scripts select both release builds and their smoke checks. The measurement runner also runs all unit tests.
-- `package.json`, `pnpm-lock.yaml`, the desktop workflow and unrecognized paths select the Windows release build and all unit tests.
+- `package.json` and `pnpm-lock.yaml` select the Windows release build, native E2E and all unit tests. The desktop workflow and unrecognized paths select the Windows release build and all unit tests.
 
-On ticket PRs, selecting native E2E skips the separate universal macOS release build and smoke checks even when another path selects them. PRs targeting `develop` or `main` run both native E2E and the universal macOS build and smoke checks.
+On ticket PRs, selecting native E2E does not clear the universal macOS release build or smoke checks selected by another changed path. PRs targeting `develop` or `main` run both native E2E and the universal macOS build and smoke checks.
 
-`Desktop required` always checks the shared quality job and requires success for every selected desktop job. Only unselected jobs may be skipped. The formatter skips a legacy file only when its SHA-256 digest matches the recorded baseline after CRLF-to-LF normalization. Edits bring the file under Prettier, even in a shallow checkout.
+`Desktop required` always checks the shared quality job and requires success for every selected desktop job. Only unselected jobs may be skipped. The formatter skips a legacy file only when its SHA-256 digest matches the recorded baseline after CRLF-to-LF normalization. Edits bring the file under Prettier, even in a shallow checkout. CI permits only removal of baseline entries and uses the pinned original baseline when the valid target ref has no baseline file. Git lookup errors fail the check.
 
 ## Measurement
 
