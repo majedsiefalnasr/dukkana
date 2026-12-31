@@ -248,6 +248,15 @@ jobs:
       - run: pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.e2e.conf.json
       - name: Verify native shell, simulated offline and both motion preferences
         run: node scripts/desktop-e2e.mjs ${{ matrix.binary }}
+      - name: Use Strawberry Perl for Windows OpenSSL builds
+        if: matrix.runner == 'windows-2025' && needs.quality.outputs.rust == 'true'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Strawberry\perl\bin\perl.exe')) {
+            choco install strawberryperl --no-progress --yes
+          }
+          'C:\Strawberry\perl\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & 'C:\Strawberry\perl\bin\perl.exe' --version
       - name: Execute native Rust tests and record linked engine evidence
         if: needs.quality.outputs.rust == 'true'
         shell: bash
