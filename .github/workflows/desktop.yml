@@ -66,13 +66,13 @@ jobs:
                 .githooks/*|scripts/test-pre-push.sh|.github/workflows/secrets.yml) continue ;; # secret-scan
                 scripts/run-measure.mjs) release=true; macos_release=true; tests=all; continue ;;
                 scripts/desktop-e2e.mjs|src-tauri/tauri.e2e.conf.json) e2e=true; continue ;;
-                src-tauri/Cargo.*) rust=true; release=true; tests=all; continue ;;
+                src-tauri/Cargo.*) rust=true; release=true; e2e=true; tests=all; continue ;;
                 src-tauri/tauri*.conf.json)
                   release=true; macos_release=true; tests=all; ui=true; continue ;;
                 package.json|pnpm-lock.yaml)
                   release=true; tests=all; ui=true; continue ;;
                 .github/workflows/desktop.yml) release=true; tests=all; continue ;;
-                src-tauri/src/*.rs|src-tauri/build.rs) rust=true; release=true; continue ;;
+                src-tauri/src/*.rs|src-tauri/build.rs) rust=true; release=true; e2e=true; continue ;;
                 src-tauri/*) release=true; macos_release=true; continue ;;
                 scripts/smoke-app.mjs|scripts/verify-release.mjs|scripts/measure-report.mjs)
                   release=true; macos_release=true ;;

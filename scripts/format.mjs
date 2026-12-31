@@ -4,7 +4,6 @@ import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import * as prettier from 'prettier';
 import baseline from './format-baseline.json' with { type: 'json' };
 
-const baselineRef = 'c29ad0044d27cddc8f313ba5dccad516172cb739';
 const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
   encoding: 'utf8',
 });
@@ -15,20 +14,7 @@ for (const file of paths.split('\0')) {
 
   const text = readFileSync(file, 'utf8');
   const digest = hash('sha256', text.replaceAll('\r\n', '\n'));
-  // Exempt only original content; a file edit must remove its baseline entry.
-  if (
-    baseline[file] &&
-    baseline[file] === digest &&
-    baseline[file] ===
-      hash(
-        'sha256',
-        execFileSync('git', ['show', `${baselineRef}:${file}`])
-          .toString()
-          .replaceAll('\r\n', '\n'),
-      )
-  ) {
-    continue;
-  }
+  if (baseline[file] === digest) continue;
 
   const formatted = await prettier.format(text, { ...(await prettier.resolveConfig(file)), filepath: file });
   if (formatted.replaceAll('\r\n', '\n') === text.replaceAll('\r\n', '\n')) continue;

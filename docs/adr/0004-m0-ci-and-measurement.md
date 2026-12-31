@@ -7,11 +7,15 @@ M0 validates Windows x64 and universal macOS builds in pull requests, retains bu
 Every PR runs `secret-scan`, formatting and a first-party Markdown whitespace check. Secret scanning also runs on pushes. PRs targeting `develop` or `main` always run all quality checks, both desktop builds, all smoke checks and all native E2E runners, including for documentation changes. Other targets, including `feature/m0-foundation`, combine the checks selected by both old and new paths. The desktop workflow listens for PR edits to catch base-branch retargets; title or body edits also rerun the same target-scoped checks.
 
 - Documentation, repository metadata and secret-scan inputs need only the common checks.
-- UI changes and scripts with matching unit tests run Oxlint, TypeScript and affected Vitest tests. Production UI changes also build with Vite. TypeScript and Vite configuration changes run all unit tests. Rust source changes run rustfmt and the selected Windows build runs Clippy with warnings denied.
-- Rust sources run rustfmt and Clippy on the selected Windows build. Native source and Cargo changes select the Windows release build and smoke check; shared Tauri configuration, native assets, measurement and release verification scripts select both release builds and their smoke checks. The measurement runner also runs all unit tests. On ticket PRs, selecting the E2E matrix suppresses the separate macOS universal release build and smoke matrix; the E2E runners still build and launch natively on macOS. PRs targeting `develop` or `main` always select the complete suite.
-- Package manifests, lockfiles, the desktop workflow and unrecognized paths select the Windows release build and all unit tests. The path classifier accumulates selections across every changed path. Ticket PRs can run a broad union when they touch several check categories, but only PRs targeting `develop` or `main` select the complete build, smoke, unit-test and native E2E suite.
+- UI changes and scripts with matching unit tests run Oxlint, TypeScript and affected Vitest tests. Production UI changes also build with Vite. TypeScript and Vite configuration changes run all unit tests.
+- Rust source changes (including `build.rs`) and Cargo changes run rustfmt on Ubuntu and Clippy with warnings denied on Windows. They select the Windows release build and smoke check plus native E2E. Cargo changes also run all unit tests.
+- Changes to `scripts/desktop-e2e.mjs` or `src-tauri/tauri.e2e.conf.json` also select native E2E. Each runner (Windows x64, macOS Apple Silicon and macOS Intel) builds an unbundled app with `--features desktop-e2e` and exercises it with `scripts/desktop-e2e.mjs`.
+- Shared Tauri configuration, native assets, measurement and release verification scripts select both release builds and their smoke checks. The measurement runner also runs all unit tests.
+- `package.json`, `pnpm-lock.yaml`, the desktop workflow and unrecognized paths select the Windows release build and all unit tests.
 
-`Desktop required` always checks the shared quality job and requires success for every selected desktop job. Only unselected jobs may be skipped. The format baseline exempts only byte-matching legacy files after line-ending normalization, so first edits bring them under Prettier without a repository-wide rewrite.
+On ticket PRs, selecting native E2E skips the separate universal macOS release build and smoke checks even when another path selects them. PRs targeting `develop` or `main` run both native E2E and the universal macOS build and smoke checks.
+
+`Desktop required` always checks the shared quality job and requires success for every selected desktop job. Only unselected jobs may be skipped. The formatter skips a legacy file only when its SHA-256 digest matches the recorded baseline after CRLF-to-LF normalization. Edits bring the file under Prettier, even in a shallow checkout.
 
 ## Measurement
 
