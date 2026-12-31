@@ -1,0 +1,52 @@
+{
+  "name": "dukkana",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "pnpm typecheck && pnpm build:ui",
+    "build:ui": "vite build",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings --threads 1 src scripts vite.config.ts",
+    "test": "vitest run",
+    "test:affected": "vitest run --passWithNoTests --changed",
+    "format": "node scripts/format.mjs --write",
+    "format:check": "node scripts/format.mjs --check",
+    "tauri": "tauri"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 120
+  },
+  "dependencies": {
+    "@fontsource/cairo": "^6.0.0",
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-os": "^2.4.0",
+    "@tauri-apps/plugin-store": "^2.5.1",
+    "clsx": "^2.1.1",
+    "i18next": "^27.2.17",
+    "motion": "^15.0.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-i18next": "^18.0.5",
+    "tailwind-merge": "^3.7.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.0.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "oxlint": "^1.0.0",
+    "prettier": "3.10.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^5.0.0",
+    "webdriverio": "9.33.0"
+  }
+}
