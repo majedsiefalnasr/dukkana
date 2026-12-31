@@ -1,3 +1,7 @@
+## Product-first governance
+
+Governance serves the product. Justify technical improvements by concrete problem prevention, protection of user data, product correctness, or measurable development acceleration. Defer speculative improvements until an actual need arises. Stop when the agreed acceptance criteria are met and required security and correctness gates pass.
+
 ## Agent skills
 
 ### Issue tracker
