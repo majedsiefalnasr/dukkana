@@ -72,14 +72,30 @@ async function withApp(check, simulation = {}) {
       assert(child.exitCode === null && Date.now() < deadline, 'Embedded WebDriver did not start');
       await delay(200);
     }
-    browser = await remote({
-      hostname: '127.0.0.1',
-      port,
-      path: '/',
-      capabilities: { browserName: 'tauri' },
-      logLevel: 'warn',
-      connectionRetryCount: 0,
-    });
+    const sessionDeadline = Date.now() + 30_000;
+    while (!browser) {
+      try {
+        browser = await remote({
+          hostname: '127.0.0.1',
+          port,
+          path: '/',
+          capabilities: { browserName: 'tauri' },
+          logLevel: 'warn',
+          connectionRetryCount: 0,
+        });
+      } catch (error) {
+        const message = String(error?.message ?? error);
+        if (
+          child.exitCode === null &&
+          Date.now() < sessionDeadline &&
+          /no such window|No window could be found/i.test(message)
+        ) {
+          await delay(250);
+          continue;
+        }
+        throw error;
+      }
+    }
     await browser.$('#app-shell').waitForDisplayed({ timeout: 30_000 });
     await check(browser);
   } finally {
