@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BackupPanel } from './BackupPanel';
+import { RestorePanel } from './RestorePanel';
 import { Button } from './ui/button';
 import {
   applyCurrentDatabaseReply,
@@ -20,6 +21,7 @@ export function DatabaseSetup() {
   const [busy, setBusy] = useState(false);
   const [redisplay, setRedisplay] = useState<RecoveryKeyRedisplay | null>(null);
   const request = useRef(0);
+  const [restoring, setRestoring] = useState(false);
   useEffect(() => {
     const ticket = ++request.current;
     void loadDatabaseStatus().then((result) => {
@@ -66,7 +68,7 @@ export function DatabaseSetup() {
         status={status}
         recoveryKey={key}
         saved={saved}
-        busy={busy}
+        busy={busy || restoring}
         redisplay={redisplay}
         onSaved={setSaved}
         onHide={hide}
@@ -76,7 +78,20 @@ export function DatabaseSetup() {
         onRetry={() => void update(loadDatabaseStatus)}
         onRequestRedisplay={() => void requestRedisplay()}
       />
-      {status.state === 'ready' && <BackupPanel />}
+      {(status.state === 'setup_required' || status.state === 'ready') && !busy && (
+        <RestorePanel
+          existing={status.state === 'ready'}
+          open={restoring}
+          onOpen={() => setRestoring(true)}
+          onCancel={() => setRestoring(false)}
+          onRestored={(result) => {
+            setStatus(result);
+            setRedisplay(null);
+            setRestoring(false);
+          }}
+        />
+      )}
+      {status.state === 'ready' && !restoring && <BackupPanel />}
     </>
   );
 }
@@ -130,7 +145,6 @@ export function DatabaseSetupView({
           <Button data-testid="database-initialize" disabled={busy} onClick={onInitialize}>
             {t('database.initialize')}
           </Button>
-          <p className="text-sm">{t('database.restorePending')}</p>
         </div>
       )}
       {!busy && status.state === 'confirmation_required' && (

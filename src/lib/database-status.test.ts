@@ -8,6 +8,7 @@ import {
   loadRecoveryKey,
   parseDatabaseStatus,
   requestRecoveryKeyRedisplay,
+  restoreBackup,
 } from './database-status';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn() }));
@@ -67,6 +68,27 @@ describe('database status IPC', () => {
     resolve(syntheticKey);
     await reply;
     expect(apply).not.toHaveBeenCalled();
+  });
+  it('accepts only a ready restore response and allowlisted errors', async () => {
+    native.mockReset();
+    const ready = { state: 'ready', database_id: 'b'.repeat(64), schema_version: 1 };
+    const submit = () => restoreBackup('/snapshot.age', syntheticKey, true, '/safety');
+    native.mockResolvedValueOnce(ready);
+    expect(await submit()).toEqual({ state: 'ready', databaseId: 'b'.repeat(64), schemaVersion: 1 });
+    expect(native).toHaveBeenCalledWith('restore_backup', {
+      archivePath: '/snapshot.age',
+      recoveryKey: syntheticKey,
+      confirmed: true,
+      safetyTarget: '/safety',
+    });
+    for (const malformed of [null, { ...ready, secret: syntheticKey }, { state: 'setup_required' }]) {
+      native.mockResolvedValueOnce(malformed);
+      expect(await submit()).toEqual({ state: 'recovery_required', reason: 'operation_failed' });
+    }
+    native.mockRejectedValueOnce('restore_safety_backup_failed');
+    expect(await submit()).toEqual({ state: 'recovery_required', reason: 'restore_safety_backup_failed' });
+    native.mockRejectedValueOnce(syntheticKey);
+    expect(await submit()).toEqual({ state: 'recovery_required', reason: 'operation_failed' });
   });
   it('never returns a secret from a re-display request', async () => {
     native.mockReset();

@@ -18,6 +18,11 @@ const reasons = [
   'backup_target_full',
   'backup_too_large',
   'backup_verification_failed',
+  'backup_in_progress',
+  'restore_safety_backup_failed',
+  'restore_safety_backup_full',
+  'restore_safety_backup_unavailable',
+  'restore_confirmation_required',
 ] as const;
 export type Reason = (typeof reasons)[number];
 export type DatabaseStatus =
@@ -57,6 +62,25 @@ export const loadDatabaseStatus = () => statusCommand('database_status');
 export const initializeDatabase = () => statusCommand('database_initialize');
 export const confirmDatabase = (saved: boolean) =>
   saved ? statusCommand('database_confirm', { saved }) : Promise.resolve(unavailable);
+export async function restoreBackup(
+  archivePath: string,
+  recoveryKey: string,
+  confirmed: boolean,
+  safetyTarget: string | null,
+): Promise<DatabaseStatus> {
+  try {
+    if (!isTauri()) return unavailable;
+    const value: unknown = await invoke('restore_backup', { archivePath, recoveryKey, confirmed, safetyTarget });
+    if (typeof value !== 'object' || value === null || Object.keys(value).length !== 3) return unavailable;
+    const result = parseDatabaseStatus(value);
+    return result.state === 'ready' ? result : unavailable;
+  } catch (error) {
+    return reasons.some((reason) => reason === error)
+      ? { state: 'recovery_required', reason: error as Reason }
+      : unavailable;
+  }
+}
+
 export function validRecoveryKey(value: unknown): value is string {
   if (typeof value !== 'string' || !/^AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}$/.test(value))
     return false;

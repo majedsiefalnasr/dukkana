@@ -257,7 +257,7 @@ pub struct VerifiedBackupMetadata {
     pub snapshot_len: u64,
 }
 
-struct StagingGuard(PathBuf);
+pub(super) struct StagingGuard(PathBuf);
 
 impl StagingGuard {
     fn create(db_directory: &Path) -> Result<Self> {
@@ -279,7 +279,7 @@ impl StagingGuard {
         Ok(Self(path))
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -338,11 +338,40 @@ fn open_private_new(path: &Path) -> Result<File> {
     options.open(path).map_err(|error| map_io_error(&error))
 }
 
+fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_type().is_symlink() || metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.file_type().is_symlink()
+}
+
 fn read_bounded(path: &Path, limit: u64, overflow: Failure) -> Result<Zeroizing<Vec<u8>>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(0x100); // O_NOFOLLOW
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options
+        .open(path)
+        .map_err(|_| Failure::BackupVerificationFailed)?;
+    let meta = file
+        .metadata()
+        .map_err(|_| Failure::BackupVerificationFailed)?;
+    if !meta.is_file() || is_link(&meta) {
+        return Err(Failure::BackupVerificationFailed);
+    }
     let mut bytes = Zeroizing::new(Vec::new());
-    File::open(path)
-        .map_err(|_| Failure::BackupVerificationFailed)?
-        .take(limit.saturating_add(1))
+    file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| Failure::BackupVerificationFailed)?;
     if bytes.len() as u64 > limit {
@@ -505,7 +534,9 @@ fn decode_header(payload: &[u8]) -> Result<DecodedHeader> {
             .try_into()
             .map_err(|_| Failure::BackupVerificationFailed)?,
     );
-    if !(MIN_DATABASE_BYTES..=MAX_DATABASE_BYTES).contains(&snapshot_len) {
+    if !(MIN_DATABASE_BYTES..=MAX_DATABASE_BYTES).contains(&snapshot_len)
+        || snapshot_len % 4096 != 0
+    {
         return Err(Failure::BackupVerificationFailed);
     }
     if payload.len() as u64 != HEADER_SIZE as u64 + snapshot_len {
@@ -580,12 +611,27 @@ pub fn verify_archive_file(
     staging_parent: &Path,
     expected_database_id: Option<&str>,
 ) -> Result<VerifiedBackupMetadata> {
-    let meta = fs::symlink_metadata(archive_path).map_err(|_| Failure::BackupVerificationFailed)?;
-    if !meta.is_file() || meta.file_type().is_symlink() {
+    let (_stage, _key, metadata) = stage_archive(archive_path, identity, staging_parent)?;
+    if expected_database_id.is_some_and(|id| id != metadata.database_id) {
         return Err(Failure::BackupVerificationFailed);
     }
-    if meta.len() == 0 || meta.len() > MAX_ARCHIVE_BYTES {
+    Ok(metadata)
+}
+
+pub(super) fn stage_archive(
+    archive_path: &Path,
+    identity: &[u8],
+    staging_parent: &Path,
+) -> Result<(StagingGuard, Zeroizing<Key>, VerifiedBackupMetadata)> {
+    let meta = fs::symlink_metadata(archive_path).map_err(|_| Failure::BackupVerificationFailed)?;
+    if !meta.is_file() || is_link(&meta) {
         return Err(Failure::BackupVerificationFailed);
+    }
+    if meta.len() == 0 {
+        return Err(Failure::BackupVerificationFailed);
+    }
+    if meta.len() > MAX_ARCHIVE_BYTES {
+        return Err(Failure::BackupTooLarge);
     }
     let archive = read_bounded(archive_path, MAX_ARCHIVE_BYTES, Failure::BackupTooLarge)?;
     let stage = StagingGuard::create(staging_parent)?;
@@ -597,14 +643,8 @@ pub fn verify_archive_file(
         MAX_ARCHIVE_BYTES,
     )?;
     let header = decode_header(&payload)?;
-    if let Some(expected_id) = expected_database_id {
-        if header.database_id != expected_id {
-            return Err(Failure::BackupVerificationFailed);
-        }
-    }
     let snapshot_path = stage.path().join("verified-snapshot.db");
     let mut file = open_private_new(&snapshot_path)?;
-    let _snapshot_guard = FileGuard::new(snapshot_path.clone());
     file.write_all(&payload[HEADER_SIZE..])
         .and_then(|_| file.sync_all())
         .map_err(|_| Failure::StorageUnavailable)?;
@@ -643,19 +683,21 @@ pub fn verify_archive_file(
             return Err(Failure::BackupVerificationFailed);
         }
     }
+    super::migrations::foreign_key_check(&db).map_err(|_| Failure::BackupVerificationFailed)?;
     drop(db);
     // Reject wrong-key open of the verified snapshot.
     if connect(&snapshot_path, &*random_key()?).is_ok() {
         return Err(Failure::BackupVerificationFailed);
     }
-    Ok(VerifiedBackupMetadata {
+    let metadata = VerifiedBackupMetadata {
         payload_version: header.payload_version,
         schema_version: header.schema_version,
         kind: header.kind,
         database_id: header.database_id,
         created_at: header.created_at,
         snapshot_len: header.snapshot_len,
-    })
+    };
+    Ok((stage, header.snapshot_key, metadata))
 }
 
 pub(super) fn local_today(db: &Connection) -> Result<String> {
@@ -1134,6 +1176,222 @@ mod tests {
     }
 
     #[test]
+    fn restore_replaces_history_and_reprotects_key_on_fresh_and_existing_installations() {
+        let source = Scratch::new();
+        let fresh = Scratch::new();
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+        let (mut db, identity, database_id) = setup_ready_db(&source);
+        let conn = db.connection.as_ref().unwrap();
+        super::super::audit(conn, "snapshot_marker", "success").unwrap();
+        let archive = db.create_manual_backup(Some(&target_dir), |_| {}).unwrap();
+        let conn = db.connection.as_ref().unwrap();
+        super::super::audit(conn, "later_marker", "success").unwrap();
+        let previous_key = keys::load(&source.path()).unwrap();
+        let guard = db.acquire_maintenance_guard().unwrap();
+        assert!(matches!(
+            db.restore_backup(&archive.path, identity.clone(), true, None),
+            Err(Failure::BackupInProgress)
+        ));
+        drop(guard);
+        let mut restored = Database::acquire(&fresh.path()).unwrap();
+        let invalid = target_dir.join("invalid.age");
+        fs::write(&invalid, b"not an archive").unwrap();
+        assert!(restored
+            .restore_backup(&invalid, identity.clone(), false, None)
+            .is_err());
+        assert!(!fresh.path().join(DATABASE).exists());
+        assert!(matches!(
+            keys::load(&fresh.path()),
+            Err(Failure::KeyMissing)
+        ));
+        assert!(!fresh.path().join("restore.pending").exists());
+        assert!(!fresh.path().join("restore.retired").exists());
+        for entry in fs::read_dir(fresh.path()).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(
+                !name.starts_with("backup-stage-"),
+                "stale staging directory after failed first-launch restore: {name}"
+            );
+        }
+        assert!(
+            matches!(restored.restore_backup(&archive.path, identity.clone(), false, None).unwrap(), Status::Ready { database_id: id, .. } if id == database_id)
+        );
+        drop(restored);
+        let mut restored = Database::acquire(&fresh.path()).unwrap();
+        assert!(
+            matches!(restored.status(), Status::Ready { database_id: id, .. } if id == database_id)
+        );
+        assert!(matches!(
+            db.restore_backup(&archive.path, identity.clone(), false, None),
+            Err(Failure::RestoreConfirmationRequired)
+        ));
+        assert!(matches!(
+            db.restore_backup(
+                &archive.path,
+                identity.clone(),
+                true,
+                Some(&target_dir.join("missing"))
+            ),
+            Err(Failure::RestoreSafetyBackupUnavailable)
+        ));
+        assert!(keys::load(&source.path()).unwrap().as_slice() == previous_key.as_slice());
+        assert!(
+            matches!(db.restore_backup(&archive.path, identity.clone(), true, Some(&target_dir)).unwrap(), Status::Ready { database_id: id, .. } if id == database_id)
+        );
+        let conn = db.connection.as_ref().unwrap();
+        let operations: String = conn
+            .query_row(
+                "SELECT group_concat(operation || ':' || outcome) FROM audit_events",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(operations.contains("snapshot_marker:success"));
+        assert!(operations.contains("restore:success"));
+        assert!(!operations.contains("later_marker"));
+        let (occurred_at, actor): (String, Option<String>) = conn.query_row("SELECT occurred_at,actor FROM audit_events WHERE operation='restore' AND outcome='success'", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(occurred_at.len(), 24);
+        assert!(occurred_at.ends_with('Z'));
+        assert!(actor.is_none());
+        assert!(!operations.contains(identity.as_str()));
+        assert!(!operations.contains(target_dir.to_str().unwrap()));
+        assert!(keys::load(&source.path()).unwrap().as_slice() != previous_key.as_slice());
+        let safety = fs::read_dir(&target_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("dukkana-backup-safety-")
+            })
+            .unwrap();
+        let (stage, key, _) =
+            stage_archive(&safety.path(), identity.as_bytes(), &source.path()).unwrap();
+        let safety_db = connect(&stage.path().join("verified-snapshot.db"), &key).unwrap();
+        let later: u32 = safety_db
+            .query_row(
+                "SELECT count(*) FROM audit_events WHERE operation='later_marker'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(later, 1);
+        drop(db);
+        let mut reopened = Database::acquire(&source.path()).unwrap();
+        assert!(matches!(reopened.status(), Status::Ready { .. }));
+    }
+
+    #[test]
+    fn restart_resolves_pending_restore_before_or_after_database_swap() {
+        let source = Scratch::new();
+        let destination = Scratch::new();
+        let target = tempfile::tempdir().unwrap();
+        let (mut db, identity, source_id) = setup_ready_db(&source);
+        let archive = db
+            .create_manual_backup(Some(&target.path().canonicalize().unwrap()), |_| {})
+            .unwrap();
+        let (existing, _, old_id) = setup_ready_db(&destination);
+        drop(existing);
+        let old_key = keys::load(&destination.path()).unwrap();
+        let pending = destination.path().join("restore.pending");
+        for swapped in [false, true] {
+            let (stage, key, _) =
+                stage_archive(&archive.path, identity.as_bytes(), &destination.path()).unwrap();
+            publish_file(stage.path(), &pending).unwrap();
+            keys::store(&pending, &key).unwrap();
+            if swapped {
+                replace_file(
+                    &pending.join("verified-snapshot.db"),
+                    &destination.path().join(DATABASE),
+                )
+                .unwrap();
+            }
+            let mut reopened = Database::acquire(&destination.path()).unwrap();
+            let Status::Ready { database_id, .. } = reopened.status() else {
+                panic!("pending restore did not resolve");
+            };
+            assert_eq!(
+                database_id,
+                if swapped { &source_id } else { &old_id }.as_str()
+            );
+            let operating_key = keys::load(&destination.path()).unwrap();
+            assert!(
+                operating_key.as_slice()
+                    == if swapped {
+                        key.as_slice()
+                    } else {
+                        old_key.as_slice()
+                    }
+            );
+            assert!(!pending.exists());
+            assert!(matches!(keys::load(&pending), Err(Failure::KeyMissing)));
+        }
+
+        // Cover restore.retired cleanup branch (!exists(&pending) && exists(&retired)).
+        let retired = destination.path().join("restore.retired");
+        fs::create_dir(&retired).unwrap();
+        fs::write(retired.join("stale"), b"leftover").unwrap();
+        keys::store(&pending, &old_key).unwrap();
+        let mut reopened = Database::acquire(&destination.path()).unwrap();
+        assert!(
+            matches!(reopened.status(), Status::Ready { database_id, .. } if database_id == source_id)
+        );
+        assert!(!pending.exists());
+        assert!(!retired.exists());
+        assert!(matches!(keys::load(&pending), Err(Failure::KeyMissing)));
+    }
+
+    #[test]
+    #[ignore = "requires synthetic fixture export or import directory"]
+    fn production_restore_fixture() {
+        let scratch = Scratch::new();
+        if let Some(directory) = std::env::var_os("DUKKANA_RESTORE_EXPORT_DIR") {
+            let target = PathBuf::from(directory).canonicalize().unwrap();
+            let (mut db, identity, _) = setup_ready_db(&scratch);
+            super::super::audit(
+                db.connection.as_ref().unwrap(),
+                "synthetic_cross_os",
+                "success",
+            )
+            .unwrap();
+            let archive = db.create_manual_backup(Some(&target), |_| {}).unwrap();
+            fs::rename(archive.path, target.join("synthetic-restore.age")).unwrap();
+            let mut file = open_private_new(&target.join("synthetic-restore.identity")).unwrap();
+            file.write_all(identity.as_bytes()).unwrap();
+            file.sync_all().unwrap();
+            println!("Exported production-format synthetic restore fixture");
+        } else if let Some(directory) = std::env::var_os("DUKKANA_RESTORE_IMPORT_DIR") {
+            let target = PathBuf::from(directory);
+            let identity = read_bounded(
+                &target.join("synthetic-restore.identity"),
+                128,
+                Failure::BackupVerificationFailed,
+            )
+            .unwrap();
+            let identity = Zeroizing::new(std::str::from_utf8(&identity).unwrap().to_owned());
+            let mut db = Database::acquire(&scratch.path()).unwrap();
+            assert!(matches!(db.status(), Status::SetupRequired));
+            assert!(matches!(
+                db.restore_backup(&target.join("synthetic-restore.age"), identity, false, None)
+                    .unwrap(),
+                Status::Ready { .. }
+            ));
+            drop(db);
+            let mut db = Database::acquire(&scratch.path()).unwrap();
+            assert!(matches!(db.status(), Status::Ready { .. }));
+            let count: u32 = db.connection.as_ref().unwrap().query_row("SELECT count(*) FROM audit_events WHERE operation IN ('synthetic_cross_os', 'restore') AND outcome='success'", [], |row| row.get(0)).unwrap();
+            assert_eq!(count, 2);
+            println!(
+                "Imported production-format synthetic restore fixture and reprotected its key"
+            );
+        } else {
+            panic!("synthetic fixture directory is required");
+        }
+    }
+
+    #[test]
     fn manual_and_safety_backups_are_verified_portable_and_excluded_from_pruning() {
         let scratch = Scratch::new();
         let target = tempfile::tempdir().unwrap();
@@ -1361,6 +1619,98 @@ mod tests {
             decode_header(&future_schema),
             Err(Failure::SchemaUnsupported)
         ));
+        let recipient: String = db
+            .connection
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT recovery_recipient FROM database_metadata",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let future_path = corrupt_dir.path().join("future.age");
+        fs::write(
+            &future_path,
+            recovery::encrypt(&recipient, &future_schema, MAX_ARCHIVE_BYTES)
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap();
+        let key_before = keys::load(&scratch.path()).unwrap();
+        for path in [&tampered_path, &truncated_path, &extended_path] {
+            assert!(matches!(
+                db.restore_backup(path, recovery_key.clone(), true, Some(&target_dir)),
+                Err(Failure::BackupVerificationFailed)
+            ));
+        }
+        assert!(matches!(
+            db.restore_backup(
+                &record.path,
+                Zeroizing::new(std::str::from_utf8(&other_key).unwrap().to_owned()),
+                true,
+                Some(&target_dir)
+            ),
+            Err(Failure::BackupVerificationFailed)
+        ));
+        assert!(matches!(
+            db.restore_backup(&future_path, recovery_key.clone(), true, Some(&target_dir)),
+            Err(Failure::SchemaUnsupported)
+        ));
+        assert!(keys::load(&scratch.path()).unwrap().as_slice() == key_before.as_slice());
+        assert!(matches!(db.status(), Status::Ready { database_id: id, .. } if id == database_id));
+        assert!(!scratch.path().join("restore.pending").exists());
+        assert_eq!(fs::read_dir(&target_dir).unwrap().count(), 1);
+        let failure_audits: u32 = db
+            .connection
+            .as_ref()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM audit_events WHERE operation='restore' AND outcome='failure'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(failure_audits, 5);
+    }
+
+    #[test]
+    fn rejects_directory_and_symlink_archive_paths() {
+        let scratch = Scratch::new();
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+        let (db, recovery_key, database_id) = setup_ready_db(&scratch);
+
+        let dir_archive = target_dir.join("dir.age");
+        fs::create_dir(&dir_archive).unwrap();
+        assert_eq!(
+            verify_archive_file(
+                &dir_archive,
+                recovery_key.as_bytes(),
+                &scratch.path(),
+                Some(&database_id),
+            ),
+            Err(Failure::BackupVerificationFailed)
+        );
+
+        #[cfg(unix)]
+        {
+            let mut db = db;
+            let archive = db.create_manual_backup(Some(&target_dir), |_| {}).unwrap();
+            let link_archive = target_dir.join("link.age");
+            std::os::unix::fs::symlink(&archive.path, &link_archive).unwrap();
+            assert_eq!(
+                verify_archive_file(
+                    &link_archive,
+                    recovery_key.as_bytes(),
+                    &scratch.path(),
+                    Some(&database_id),
+                ),
+                Err(Failure::BackupVerificationFailed)
+            );
+        }
+        #[cfg(not(unix))]
+        let _ = db;
     }
 
     #[test]

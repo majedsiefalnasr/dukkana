@@ -296,7 +296,21 @@ async function databaseState(browser, state) {
 
 async function exerciseDatabaseSetup() {
   let confirmedId;
+  let syntheticIdentity;
+  let snapshot;
   await withApp(async (browser) => {
+    await databaseState(browser, 'setup_required');
+    await browser.$('[data-testid="restore-open"]').click();
+    await browser.$('[data-testid="restore-key"]').setValue('invalid-test-input');
+    await browser.$('[data-testid="restore-cancel"]').click();
+    await browser.$('[data-testid="restore-open"]').click();
+    assert.equal(await browser.$('[data-testid="restore-key"]').getValue(), '');
+    await browser.$('[data-testid="restore-archive"]').setValue(join(directory, 'missing.age'));
+    await browser.$('[data-testid="restore-key"]').setValue('invalid-test-input');
+    await browser.$('[data-testid="restore-submit"]').click();
+    await browser.$('[data-testid="restore-panel"] [role="alert"]').waitForDisplayed();
+    assert.equal(await browser.$('[data-testid="restore-key"]').getValue(), '');
+    await browser.$('[data-testid="restore-cancel"]').click();
     await databaseState(browser, 'setup_required');
     testKeyCreated = true;
     await browser.$('[data-testid="database-initialize"]').click();
@@ -337,12 +351,26 @@ async function exerciseDatabaseSetup() {
     await browser.$('[data-testid="database-reveal"]').click();
     await browser.$('[data-testid="recovery-key"]').waitForDisplayed();
     assert.equal(await browser.$('[data-testid="database-confirm"]').isEnabled(), false);
+    // The entire app data directory and identity are disposable synthetic test data.
+    syntheticIdentity = await browser.execute(() => document.querySelector('[data-testid="recovery-key"]').textContent);
     await browser.$('[data-testid="database-saved"]').click();
     await browser.$('[data-testid="database-confirm"]').click();
     await databaseState(browser, 'ready');
     confirmedId = await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id');
     assert(/^[a-f0-9]{64}$/.test(confirmedId));
     assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
+    await browser.$('[data-testid="backup-create"]').click();
+    await browser.$('[data-testid="backup-created"] span').waitForDisplayed({ timeout: 45000 });
+    snapshot = join(backups, await browser.$('[data-testid="backup-created"] span').getText());
+    await browser.$('[data-testid="restore-open"]').click();
+    assert.equal(await browser.$('[data-testid="restore-submit"]').isEnabled(), false);
+    await browser.$('[data-testid="restore-confirm"]').click();
+    await browser.$('[data-testid="restore-archive"]').setValue(snapshot);
+    await browser.$('[data-testid="restore-key"]').setValue(syntheticIdentity);
+    await browser.$('[data-testid="restore-submit"]').click();
+    await databaseState(browser, 'ready');
+    assert.equal(await browser.$('[data-testid="restore-key"]').isExisting(), false);
+    assert.equal(await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id'), confirmedId);
   });
   await withApp(async (browser) => {
     await databaseState(browser, 'ready');
@@ -380,6 +408,27 @@ async function exerciseDatabaseSetup() {
     await rename(preserved, file);
   }
   console.log('Protected database setup, interruption, confirmation, reopen and recovery passed');
+  // Reset only the explicitly created E2E database and its exact OS key entry.
+  await cleanupTestKey();
+  await rm(database, { recursive: true });
+  testKeyCreated = false;
+  await withApp(async (browser) => {
+    await databaseState(browser, 'setup_required');
+    await browser.$('[data-testid="restore-open"]').click();
+    await browser.$('[data-testid="restore-archive"]').setValue(snapshot);
+    await browser.$('[data-testid="restore-key"]').setValue(syntheticIdentity);
+    testKeyCreated = true;
+    await browser.$('[data-testid="restore-submit"]').click();
+    await databaseState(browser, 'ready');
+    assert.equal(await browser.$('[data-testid="restore-key"]').isExisting(), false);
+    assert.equal(await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id'), confirmedId);
+    syntheticIdentity = undefined;
+  });
+  await withApp(async (browser) => {
+    await databaseState(browser, 'ready');
+    assert.equal(await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id'), confirmedId);
+  });
+  console.log('Existing and first-launch Restore, explicit confirmation and protected-key reopen passed');
   await withApp(async (browser, primary, environment) => {
     await databaseState(browser, 'ready');
     const id = await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id');

@@ -375,7 +375,11 @@ jobs:
           grep -F 'Official age candidate passed' official-age-test.log
           test -s "$DUKKANA_PQ_EXPORT_DIR/synthetic-pq.age"
           test -s "$DUKKANA_PQ_EXPORT_DIR/synthetic-pq.identity"
-      - name: Upload synthetic PQ fixture and disposable test identity only
+          DUKKANA_RESTORE_EXPORT_DIR="$DUKKANA_PQ_EXPORT_DIR" cargo test --manifest-path src-tauri/Cargo.toml --locked --bin dukkana database::backup::tests::production_restore_fixture -- --ignored --exact --nocapture 2>&1 | tee production-restore-export.log
+          grep -F 'Exported production-format synthetic restore fixture' production-restore-export.log
+          test -s "$DUKKANA_PQ_EXPORT_DIR/synthetic-restore.age"
+          test -s "$DUKKANA_PQ_EXPORT_DIR/synthetic-restore.identity"
+      - name: Upload synthetic PQ and restore fixtures and disposable test identities only
         if: needs.quality.outputs.rust == 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -383,6 +387,8 @@ jobs:
           path: |
             ${{ runner.temp }}/pq-fixture/synthetic-pq.age
             ${{ runner.temp }}/pq-fixture/synthetic-pq.identity
+            ${{ runner.temp }}/pq-fixture/synthetic-restore.age
+            ${{ runner.temp }}/pq-fixture/synthetic-restore.identity
           retention-days: 1
           if-no-files-found: error
       - name: Scan official age executables and report all findings
@@ -505,6 +511,8 @@ jobs:
             DUKKANA_PQ_IMPORT_DIR="$fixture" cargo test --manifest-path src-tauri/Cargo.toml --locked --test encrypted_database portable::official_age_candidate -- --ignored --exact --nocapture 2>&1 | tee pq-import.log
             # cargo test can succeed with zero matches; require the import itself to run.
             grep -F 'Imported synthetic PQ fixture and reprotected its key' pq-import.log
+            DUKKANA_RESTORE_IMPORT_DIR="$fixture" cargo test --manifest-path src-tauri/Cargo.toml --locked --bin dukkana database::backup::tests::production_restore_fixture -- --ignored --exact --nocapture 2>&1 | tee production-restore-import.log
+            grep -F 'Imported production-format synthetic restore fixture and reprotected its key' production-restore-import.log
           done
 
   desktop-required:
