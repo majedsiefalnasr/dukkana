@@ -77,6 +77,7 @@ jobs:
                 .github/workflows/desktop.yml) rust=true; release=true; macos_release=true; e2e=true; tests=all; continue ;;
                 src-tauri/*.rs) rust=true; release=true; macos_release=true; e2e=true; continue ;;
                 src-tauri/*) release=true; macos_release=true; continue ;;
+                scripts/provision-age.mjs) rust=true; e2e=true ;;
                 scripts/smoke-app.mjs|scripts/verify-release.mjs|scripts/measure-report.mjs)
                   release=true; macos_release=true ;;
                 scripts/*.mjs|src/*.test.*|src/*.spec.*) ;;
@@ -238,6 +239,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -260,6 +263,8 @@ jobs:
       - name: Execute native Rust tests and record linked engine evidence
         if: needs.quality.outputs.rust == 'true'
         shell: bash
+        env:
+          DUKKANA_PORTABLE_EXPORT_DIR: ${{ runner.temp }}/portable-fixture
         run: |
           set -euo pipefail
           if [[ "${{ matrix.runner }}" == "windows-2025" ]]; then
@@ -267,7 +272,11 @@ jobs:
             export PATH="/c/Strawberry/perl/bin:$PATH"
             echo "Using perl: $(command -v perl)"
           fi
+          # Fail if this directory already exists. Only this test creates the synthetic fixture.
+          mkdir "$DUKKANA_PORTABLE_EXPORT_DIR"
           cargo test --manifest-path src-tauri/Cargo.toml --locked -- --nocapture 2>&1 | tee native-rust-tests.log
+          test -s "$DUKKANA_PORTABLE_EXPORT_DIR/synthetic.age"
+          test -s "$DUKKANA_PORTABLE_EXPORT_DIR/synthetic.identity"
       - uses: actions/upload-artifact@v4
         if: always() && needs.quality.outputs.rust == 'true'
         with:
@@ -275,11 +284,182 @@ jobs:
           path: native-rust-tests.log
           retention-days: 7
           if-no-files-found: error
+      - name: Upload synthetic backup fixture and disposable test identity only
+        if: needs.quality.outputs.rust == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-fixture-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/portable-fixture/synthetic.age
+            ${{ runner.temp }}/portable-fixture/synthetic.identity
+          retention-days: 1
+          if-no-files-found: error
+      - name: Install pinned Go for age verification tools
+        if: needs.quality.outputs.rust == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Authenticate official age release before execution
+        if: needs.quality.outputs.rust == 'true'
+        id: age
+        shell: bash
+        run: node scripts/provision-age.mjs provision "$RUNNER_TEMP/verified-age"
+      - name: Require official age candidate test and export PQ fixture
+        if: needs.quality.outputs.rust == 'true'
+        shell: bash
+        env:
+          DUKKANA_VERIFIED_AGE: ${{ steps.age.outputs.age }}
+          DUKKANA_PQ_EXPORT_DIR: ${{ runner.temp }}/pq-fixture
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.runner }}" == "windows-2025" ]]; then
+            # Git Bash prepends /usr/bin before GITHUB_PATH.
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+          fi
+          # Fail if this directory already exists. Only this test creates the synthetic fixture.
+          mkdir "$DUKKANA_PQ_EXPORT_DIR"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --test encrypted_database portable::official_age_candidate -- --ignored --exact --nocapture 2>&1 | tee official-age-test.log
+          # cargo test can succeed with zero matches; require the test itself to finish.
+          grep -F 'Official age candidate passed' official-age-test.log
+          test -s "$DUKKANA_PQ_EXPORT_DIR/synthetic-pq.age"
+          test -s "$DUKKANA_PQ_EXPORT_DIR/synthetic-pq.identity"
+      - name: Upload synthetic PQ fixture and disposable test identity only
+        if: needs.quality.outputs.rust == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pq-fixture-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/pq-fixture/synthetic-pq.age
+            ${{ runner.temp }}/pq-fixture/synthetic-pq.identity
+          retention-days: 1
+          if-no-files-found: error
+      - name: Scan official age executables and report all findings
+        if: needs.quality.outputs.rust == 'true'
+        shell: bash
+        run: node scripts/provision-age.mjs scan "$RUNNER_TEMP/verified-age" official-age-govulncheck.log
+      - uses: actions/upload-artifact@v4
+        if: always() && needs.quality.outputs.rust == 'true'
+        with:
+          name: official-age-${{ matrix.runner }}
+          path: |
+            official-age-test.log
+            official-age-govulncheck.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  portable-import:
+    name: Portable backup import (${{ matrix.runner }})
+    needs: [quality, desktop-e2e]
+    if: needs.quality.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - name: Download both macOS fixtures
+        if: matrix.runner == 'windows-2025'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: portable-fixture-macos-*
+          path: ${{ runner.temp }}/portable-import
+      - name: Download Windows fixture
+        if: matrix.runner != 'windows-2025'
+        uses: actions/download-artifact@v4
+        with:
+          name: portable-fixture-windows-2025
+          path: ${{ runner.temp }}/portable-import/portable-fixture-windows-2025
+      - name: Download both macOS PQ fixtures
+        if: matrix.runner == 'windows-2025'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pq-fixture-macos-*
+          path: ${{ runner.temp }}/pq-import
+      - name: Download Windows PQ fixture
+        if: matrix.runner != 'windows-2025'
+        uses: actions/download-artifact@v4
+        with:
+          name: pq-fixture-windows-2025
+          path: ${{ runner.temp }}/pq-import/pq-fixture-windows-2025
+      - name: Use Strawberry Perl for Windows OpenSSL builds
+        if: matrix.runner == 'windows-2025'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Strawberry\perl\bin\perl.exe')) {
+            choco install strawberryperl --no-progress --yes
+          }
+          'C:\Strawberry\perl\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & 'C:\Strawberry\perl\bin\perl.exe' --version
+      - name: Restore foreign synthetic backup and re-protect database key
+        shell: bash
+        env:
+          FIXTURE_ROOT: ${{ runner.temp }}/portable-import
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.runner }}" == "windows-2025" ]]; then
+            # Git Bash prepends /usr/bin before GITHUB_PATH.
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+            echo "Using perl: $(command -v perl)"
+            sources=(macos-15 macos-15-intel)
+          else
+            sources=(windows-2025)
+          fi
+          for source in "${sources[@]}"; do
+            fixture="$FIXTURE_ROOT/portable-fixture-$source"
+            test -s "$fixture/synthetic.age"
+            test -s "$fixture/synthetic.identity"
+            echo "Importing synthetic fixture from $source"
+            DUKKANA_PORTABLE_IMPORT_DIR="$fixture" cargo test --manifest-path src-tauri/Cargo.toml --locked --test encrypted_database portable_backup_rejects_invalid_input_before_reprotection -- --exact --nocapture 2>&1 | tee portable-import.log
+            # cargo test can succeed with zero matches; require the import itself to run.
+            grep -F 'Imported synthetic portable fixture and reprotected its key' portable-import.log
+          done
+      - name: Install pinned Go for age verification tools
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Authenticate official age release before execution
+        id: age
+        shell: bash
+        run: node scripts/provision-age.mjs provision "$RUNNER_TEMP/verified-age"
+      - name: Restore foreign PQ backup with official age and re-protect database key
+        shell: bash
+        env:
+          DUKKANA_VERIFIED_AGE: ${{ steps.age.outputs.age }}
+          FIXTURE_ROOT: ${{ runner.temp }}/pq-import
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.runner }}" == "windows-2025" ]]; then
+            # Git Bash prepends /usr/bin before GITHUB_PATH.
+            export PATH="/c/Strawberry/perl/bin:$PATH"
+            sources=(macos-15 macos-15-intel)
+          else
+            sources=(windows-2025)
+          fi
+          for source in "${sources[@]}"; do
+            fixture="$FIXTURE_ROOT/pq-fixture-$source"
+            test -s "$fixture/synthetic-pq.age"
+            test -s "$fixture/synthetic-pq.identity"
+            echo "Importing synthetic PQ fixture from $source"
+            DUKKANA_PQ_IMPORT_DIR="$fixture" cargo test --manifest-path src-tauri/Cargo.toml --locked --test encrypted_database portable::official_age_candidate -- --ignored --exact --nocapture 2>&1 | tee pq-import.log
+            # cargo test can succeed with zero matches; require the import itself to run.
+            grep -F 'Imported synthetic PQ fixture and reprotected its key' pq-import.log
+          done
 
   desktop-required:
     name: Desktop required
     if: always()
-    needs: [quality, windows, macos-build, macos-smoke, desktop-e2e]
+    needs: [quality, windows, macos-build, macos-smoke, desktop-e2e, portable-import]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -288,11 +468,13 @@ jobs:
           RELEASE: ${{ needs.quality.outputs.release }}
           MACOS_RELEASE: ${{ needs.quality.outputs.macos_release }}
           E2E: ${{ needs.quality.outputs.e2e }}
+          RUST: ${{ needs.quality.outputs.rust }}
           QUALITY_RESULT: ${{ needs.quality.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           MACOS_BUILD_RESULT: ${{ needs.macos-build.result }}
           MACOS_SMOKE_RESULT: ${{ needs.macos-smoke.result }}
           DESKTOP_E2E_RESULT: ${{ needs.desktop-e2e.result }}
+          PORTABLE_IMPORT_RESULT: ${{ needs.portable-import.result }}
         shell: bash
         run: |
           set -euo pipefail
@@ -307,3 +489,4 @@ jobs:
           require_result macos-build "$MACOS_RELEASE" "$MACOS_BUILD_RESULT"
           require_result macos-smoke "$MACOS_RELEASE" "$MACOS_SMOKE_RESULT"
           require_result desktop-e2e "$E2E" "$DESKTOP_E2E_RESULT"
+          require_result portable-import "$RUST" "$PORTABLE_IMPORT_RESULT"
