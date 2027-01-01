@@ -202,7 +202,7 @@ fn verify_file(path: &Path) -> Result<()> {
     let mut header = [0; 16];
     file.read_exact(&mut header)
         .map_err(|_| Failure::DatabaseInvalid)?;
-    if length < 4096 || &header == b"SQLite format 3\0" {
+    if length < 4096 || length % 4096 != 0 || &header == b"SQLite format 3\0" {
         return Err(Failure::DatabaseInvalid);
     }
     Ok(())
