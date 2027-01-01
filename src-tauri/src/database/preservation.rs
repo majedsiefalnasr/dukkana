@@ -34,15 +34,14 @@ fn io_failure(error: &io::Error) -> Failure {
 }
 
 fn create_private_directory(path: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let result = {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder
-        .create(path)
-        .map_err(|error| target_failure(backup::map_io_error(&error)))
+        fs::DirBuilder::new().mode(0o700).create(path)
+    };
+    #[cfg(not(unix))]
+    let result = fs::DirBuilder::new().create(path);
+    result.map_err(|error| target_failure(backup::map_io_error(&error)))
 }
 
 /// Copies one regular file if present. Links and special files are refused, never followed.
