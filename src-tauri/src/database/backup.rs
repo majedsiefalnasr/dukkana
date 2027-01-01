@@ -4,11 +4,12 @@
 //! concurrent WAL writes, then wraps a versioned authenticated header, snapshot
 //! key, and encrypted snapshot bytes inside an official Go `age` PQ container.
 use super::{
-    connect, hex, publish_file, quick_check, random_key, recovery, schema, sync_directory,
-    valid_identity, validate_schema, verify_file, Failure, Key, Result, SCHEMA_VERSION,
+    connect, hex, publish_file, quick_check, random_key, recovery, replace_file, schema,
+    sync_directory, valid_identity, validate_schema, verify_file, Failure, Key, Result,
+    SCHEMA_VERSION,
 };
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -23,6 +24,9 @@ pub const MAX_DATABASE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_PAYLOAD_BYTES: u64 = MAX_DATABASE_BYTES + HEADER_SIZE as u64;
 pub const MAX_ARCHIVE_BYTES: u64 = MAX_PAYLOAD_BYTES + 1024 * 1024;
 const MIN_DATABASE_BYTES: u64 = 4096;
+pub const AUTOMATIC_RETENTION_COUNT: usize = 7;
+pub const AUTOMATIC_SETTINGS_FILE: &str = "backup-settings.json";
+const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,11 +86,113 @@ impl BackupKind {
     }
 }
 
-/// Returns true only when `file_name` matches a prunable automatic Backup filename.
-/// Manual and Safety Backups always return false.
-#[allow(dead_code)]
+/// Returns true only when `file_name` matches a prunable automatic Backup filename:
+/// `dukkana-backup-automatic-YYYYMMDDTHHMMSSZ-<8-lowercase-hex>.age`.
+/// Manual, Safety, partial, hidden, and renamed files always return false.
 pub fn is_automatic_backup_filename(file_name: &str) -> bool {
-    file_name.starts_with("dukkana-backup-automatic-") && file_name.ends_with(".age")
+    const PREFIX: &str = "dukkana-backup-automatic-";
+    const SUFFIX: &str = ".age";
+    if file_name.contains('/') || file_name.contains('\\') || file_name.starts_with('.') {
+        return false;
+    }
+    let Some(rest) = file_name
+        .strip_prefix(PREFIX)
+        .and_then(|value| value.strip_suffix(SUFFIX))
+    else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    // YYYYMMDDTHHMMSSZ-<8 hex> = 16 + 1 + 8 = 25 bytes
+    if bytes.len() != 25 || bytes[8] != b'T' || bytes[15] != b'Z' || bytes[16] != b'-' {
+        return false;
+    }
+    let hex_ok = bytes[17..25]
+        .iter()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b));
+    if !hex_ok {
+        return false;
+    }
+    let Some(year) = parse_ascii_u32(&bytes[0..4]) else {
+        return false;
+    };
+    let Some(month) = parse_ascii_u32(&bytes[4..6]) else {
+        return false;
+    };
+    let Some(day) = parse_ascii_u32(&bytes[6..8]) else {
+        return false;
+    };
+    let Some(hour) = parse_ascii_u32(&bytes[9..11]) else {
+        return false;
+    };
+    let Some(minute) = parse_ascii_u32(&bytes[11..13]) else {
+        return false;
+    };
+    let Some(second) = parse_ascii_u32(&bytes[13..15]) else {
+        return false;
+    };
+    if year == 0 || !(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59 {
+        return false;
+    }
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let is_leap =
+                (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+            if is_leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
+}
+
+fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
+    let mut value = 0u32;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value * 10 + u32::from(byte - b'0');
+    }
+    Some(value)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomaticScheduleState {
+    CompletedToday,
+    Due,
+}
+
+/// Pure schedule evaluation using local calendar dates (`YYYY-MM-DD`).
+/// Prevents duplicate successful automatic backups on the same local day and
+/// catches up when the day has rolled over (including after app restart).
+pub fn evaluate_automatic_schedule(
+    now_local_date: &str,
+    last_automatic_success_local_date: Option<&str>,
+) -> AutomaticScheduleState {
+    match last_automatic_success_local_date {
+        Some(last) if last == now_local_date => AutomaticScheduleState::CompletedToday,
+        _ => AutomaticScheduleState::Due,
+    }
+}
+
+/// Non-secret automatic Backup configuration stored alongside the database.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupSettings {
+    pub automatic_target: Option<String>,
+}
+
+/// Summary of an automatic Backup pruning pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PruneResult {
+    pub retained: usize,
+    pub pruned: usize,
+    pub skipped: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -129,6 +235,16 @@ pub struct BackupStatus {
     pub last_attempt_at: Option<String>,
     pub last_attempt_outcome: Option<String>,
     pub last_attempt_kind: Option<BackupKind>,
+    pub automatic_target: Option<String>,
+    pub automatic_effective_target: String,
+    pub automatic_same_disk: bool,
+    pub automatic_target_available: bool,
+    pub automatic_schedule: AutomaticScheduleState,
+    pub automatic_retention_count: usize,
+    pub automatic_retained_copies: usize,
+    pub last_automatic_success_at: Option<String>,
+    pub last_automatic_attempt_at: Option<String>,
+    pub last_automatic_attempt_outcome: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -542,12 +658,191 @@ pub fn verify_archive_file(
     })
 }
 
+pub(super) fn local_today(db: &Connection) -> Result<String> {
+    db.query_row("SELECT date('now','localtime')", [], |row| {
+        row.get::<_, String>(0)
+    })
+    .map_err(|_| Failure::OperationFailed)
+}
+
+pub(super) fn last_automatic_success(db: &Connection) -> Result<Option<(String, String)>> {
+    match db.query_row(
+        "SELECT occurred_at, date(occurred_at,'localtime') FROM audit_events \
+         WHERE operation='backup_automatic' AND outcome='success' \
+         ORDER BY id DESC LIMIT 1",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    ) {
+        Ok(pair) => Ok(Some(pair)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(_) => Err(Failure::OperationFailed),
+    }
+}
+
+pub fn load_settings(db_directory: &Path) -> Result<BackupSettings> {
+    let path = db_directory.join(AUTOMATIC_SETTINGS_FILE);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(BackupSettings::default());
+        }
+        Err(_) => return Err(Failure::StorageUnavailable),
+    };
+    if !metadata.file_type().is_file() || metadata.len() > MAX_SETTINGS_BYTES {
+        return Err(Failure::OperationFailed);
+    }
+    let bytes = read_bounded(&path, MAX_SETTINGS_BYTES, Failure::OperationFailed)?;
+    let mut settings: BackupSettings =
+        serde_json::from_slice(&bytes).map_err(|_| Failure::OperationFailed)?;
+    settings.automatic_target = settings
+        .automatic_target
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(target) = settings.automatic_target.as_deref() {
+        if target.contains('\0') || !Path::new(target).is_absolute() {
+            return Err(Failure::OperationFailed);
+        }
+    }
+    Ok(settings)
+}
+
+pub fn save_settings(db_directory: &Path, settings: &BackupSettings) -> Result<()> {
+    let normalized = settings
+        .automatic_target
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(target) = normalized {
+        if target.contains('\0') || !Path::new(target).is_absolute() {
+            return Err(Failure::BackupTargetUnavailable);
+        }
+    }
+    let sanitized = BackupSettings {
+        automatic_target: normalized.map(str::to_owned),
+    };
+    let encoded = serde_json::to_vec_pretty(&sanitized).map_err(|_| Failure::OperationFailed)?;
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix).map_err(|_| Failure::OperationFailed)?;
+    let temp_path = db_directory.join(format!(".{AUTOMATIC_SETTINGS_FILE}.{}.tmp", hex(&suffix)));
+    let final_path = db_directory.join(AUTOMATIC_SETTINGS_FILE);
+    let mut file = open_private_new(&temp_path)?;
+    let mut guard = FileGuard::new(temp_path.clone());
+    file.write_all(&encoded)
+        .and_then(|_| file.sync_all())
+        .map_err(|error| map_io_error(&error))?;
+    drop(file);
+    replace_file(&temp_path, &final_path).map_err(|_| Failure::StorageUnavailable)?;
+    guard.disarm();
+    sync_directory(db_directory).map_err(|_| Failure::StorageUnavailable)?;
+    Ok(())
+}
+
+/// Counts regular files matching the strict automatic Backup filename pattern.
+pub fn count_automatic_backups(target_dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(target_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let Ok(file_type) = entry.file_type() else {
+                return false;
+            };
+            if !file_type.is_file() {
+                return false;
+            }
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(is_automatic_backup_filename)
+        })
+        .count()
+}
+
+/// Prunes older automatic Backups after a new automatic Backup has succeeded and been verified.
+/// Never deletes manual or Safety Backups, symlinks, non-regular files, dotfiles, `.partial`
+/// files, or renamed files. `protected_file_name` is always retained when present.
+pub fn prune_automatic_backups(
+    target_dir: &Path,
+    keep_count: usize,
+    protected_file_name: Option<&str>,
+) -> Result<PruneResult> {
+    if keep_count == 0 {
+        return Err(Failure::OperationFailed);
+    }
+    let entries = fs::read_dir(target_dir).map_err(|error| map_io_error(&error))?;
+    let mut candidates = Vec::new();
+    let mut protected_found = false;
+    let mut skipped = 0usize;
+
+    for entry in entries {
+        let entry = entry.map_err(|error| map_io_error(&error))?;
+        let Ok(file_type) = entry.file_type() else {
+            skipped += 1;
+            continue;
+        };
+        if !file_type.is_file() {
+            skipped += 1;
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            skipped += 1;
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            skipped += 1;
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            skipped += 1;
+            continue;
+        };
+        if name.starts_with('.')
+            || name.ends_with(".partial")
+            || !is_automatic_backup_filename(&name)
+        {
+            skipped += 1;
+            continue;
+        }
+        if protected_file_name == Some(name.as_str()) {
+            protected_found = true;
+            continue;
+        }
+        candidates.push((name, path));
+    }
+
+    // Newest timestamp slug first.
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    let keep_from_candidates = keep_count
+        .saturating_sub(usize::from(protected_found))
+        .min(candidates.len());
+    let to_prune = candidates.split_off(keep_from_candidates);
+    let mut pruned = 0usize;
+    for (_, path) in to_prune {
+        match fs::remove_file(&path) {
+            Ok(()) => pruned += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(map_io_error(&error)),
+        }
+    }
+    if pruned > 0 {
+        sync_directory(target_dir).map_err(|_| Failure::BackupTargetUnavailable)?;
+    }
+    Ok(PruneResult {
+        retained: candidates.len() + usize::from(protected_found),
+        pruned,
+        skipped,
+    })
+}
+
 pub(super) fn read_status(
     db: &Connection,
     db_directory: &Path,
     default_target: &Path,
 ) -> Result<BackupStatus> {
     let default_same_disk = is_same_disk(db_directory, default_target);
+    let settings = load_settings(db_directory)?;
     let last_success = db.query_row(
         "SELECT occurred_at, operation FROM audit_events \
          WHERE operation IN ('backup_manual','backup_safety','backup_automatic') AND outcome='success' \
@@ -582,6 +877,52 @@ pub(super) fn read_status(
         Err(rusqlite::Error::QueryReturnedNoRows) => (None, None, None),
         Err(_) => return Err(Failure::OperationFailed),
     };
+
+    let auto_last_success = last_automatic_success(db)?;
+    let last_automatic_success_at = auto_last_success.as_ref().map(|(at, _)| at.clone());
+    let last_automatic_success_date = auto_last_success.as_ref().map(|(_, date)| date.as_str());
+    let today_local = local_today(db)?;
+    let automatic_schedule = evaluate_automatic_schedule(&today_local, last_automatic_success_date);
+
+    let last_auto_attempt = db.query_row(
+        "SELECT occurred_at, outcome FROM audit_events \
+         WHERE operation='backup_automatic' \
+         ORDER BY id DESC LIMIT 1",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    );
+    let (last_automatic_attempt_at, last_automatic_attempt_outcome) = match last_auto_attempt {
+        Ok((at, outcome)) => (Some(at), Some(outcome)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => (None, None),
+        Err(_) => return Err(Failure::OperationFailed),
+    };
+
+    let (automatic_effective_target, automatic_same_disk, automatic_target_available) =
+        match settings.automatic_target.as_deref() {
+            Some(configured) => {
+                let configured_path = Path::new(configured);
+                match inspect_target(db_directory, configured_path) {
+                    Ok(info) => (info.path, info.same_disk, info.writable),
+                    Err(_) => (configured.to_owned(), true, false),
+                }
+            }
+            None => {
+                let available = if default_target.exists() {
+                    inspect_target(db_directory, default_target)
+                        .map(|info| info.writable)
+                        .unwrap_or(false)
+                } else {
+                    true
+                };
+                (
+                    default_target.to_string_lossy().into_owned(),
+                    default_same_disk,
+                    available,
+                )
+            }
+        };
+    let automatic_retained_copies = count_automatic_backups(Path::new(&automatic_effective_target));
+
     Ok(BackupStatus {
         default_target: default_target.to_string_lossy().into_owned(),
         default_same_disk,
@@ -590,6 +931,16 @@ pub(super) fn read_status(
         last_attempt_at,
         last_attempt_outcome,
         last_attempt_kind,
+        automatic_target: settings.automatic_target,
+        automatic_effective_target,
+        automatic_same_disk,
+        automatic_target_available,
+        automatic_schedule,
+        automatic_retention_count: AUTOMATIC_RETENTION_COUNT,
+        automatic_retained_copies,
+        last_automatic_success_at,
+        last_automatic_attempt_at,
+        last_automatic_attempt_outcome,
     })
 }
 
@@ -1245,5 +1596,402 @@ mod tests {
         assert!(info.writable);
         assert!(info.same_disk);
         assert!(fs::read_dir(&local_target).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn automatic_schedule_evaluates_due_catch_up_and_same_day_prevention() {
+        assert_eq!(
+            evaluate_automatic_schedule("2027-01-01", None),
+            AutomaticScheduleState::Due
+        );
+        assert_eq!(
+            evaluate_automatic_schedule("2027-01-01", Some("2026-12-31")),
+            AutomaticScheduleState::Due
+        );
+        assert_eq!(
+            evaluate_automatic_schedule("2027-01-01", Some("2027-01-01")),
+            AutomaticScheduleState::CompletedToday
+        );
+        // Catch up on launch after multiple days closed.
+        assert_eq!(
+            evaluate_automatic_schedule("2027-01-10", Some("2027-01-01")),
+            AutomaticScheduleState::Due
+        );
+    }
+
+    #[test]
+    fn automatic_filename_matching_rejects_manual_safety_partial_dot_and_renamed_files() {
+        assert!(is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270101T120000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-manual-20270101T120000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-safety-20270101T120000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            ".dukkana-backup-automatic-20270101T120000Z-deadbeef.age.partial"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270101T120000Z-deadbeef.age.partial"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270101T120000Z-DEADBEEF.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "renamed-automatic-20270101T120000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270101T120000Z-short.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "../dukkana-backup-automatic-20270101T120000Z-deadbeef.age"
+        ));
+        // Invalid calendar dates and clock times.
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-99999999T999999Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270229T120000Z-deadbeef.age"
+        ));
+        assert!(is_automatic_backup_filename(
+            "dukkana-backup-automatic-20240229T235959Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20271301T120000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270431T120000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270101T240000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270101T126000Z-deadbeef.age"
+        ));
+        assert!(!is_automatic_backup_filename(
+            "dukkana-backup-automatic-20270101T120060Z-deadbeef.age"
+        ));
+    }
+
+    #[test]
+    fn prune_keeps_seven_newest_automatic_and_protects_manual_safety_partial_renamed_and_non_regular(
+    ) {
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+
+        let mut auto_names = Vec::new();
+        for day in 1..=9u8 {
+            let name = format!("dukkana-backup-automatic-202701{day:02}T090000Z-0000000{day}.age");
+            fs::write(target_dir.join(&name), format!("auto-{day}")).unwrap();
+            auto_names.push(name);
+        }
+
+        let manual = "dukkana-backup-manual-20260101T090000Z-aaaaaaaa.age";
+        let safety = "dukkana-backup-safety-20260101T090000Z-bbbbbbbb.age";
+        let partial = ".dukkana-backup-automatic-20260101T090000Z-cccccccc.age.partial";
+        let renamed = "keep-me-backup-20260101T090000Z-dddddddd.age";
+        let subdir = "dukkana-backup-automatic-20260101T090000Z-eeeeeeee.age";
+        fs::write(target_dir.join(manual), b"manual").unwrap();
+        fs::write(target_dir.join(safety), b"safety").unwrap();
+        fs::write(target_dir.join(partial), b"partial").unwrap();
+        fs::write(target_dir.join(renamed), b"renamed").unwrap();
+        fs::create_dir(target_dir.join(subdir)).unwrap();
+
+        #[cfg(unix)]
+        {
+            let link_target = target_dir.join("external-target.bin");
+            fs::write(&link_target, b"outside").unwrap();
+            let symlink_name = "dukkana-backup-automatic-20250101T090000Z-ffffffff.age";
+            std::os::unix::fs::symlink(&link_target, target_dir.join(symlink_name)).unwrap();
+        }
+
+        // Explicitly protect the oldest automatic file as if it were the just-verified copy.
+        let result =
+            prune_automatic_backups(&target_dir, AUTOMATIC_RETENTION_COUNT, Some(&auto_names[0]))
+                .unwrap();
+        assert_eq!(result.retained, AUTOMATIC_RETENTION_COUNT);
+        assert_eq!(result.pruned, 2);
+        assert!(result.skipped >= 5);
+
+        // Protected file and 6 newest (days 4..=9) remain; days 2 and 3 pruned.
+        assert!(target_dir.join(&auto_names[0]).exists());
+        assert!(!target_dir.join(&auto_names[1]).exists());
+        assert!(!target_dir.join(&auto_names[2]).exists());
+        for name in &auto_names[3..9] {
+            assert!(target_dir.join(name).exists());
+        }
+
+        // Manual, safety, partial, renamed, directory, and symlink are never deleted.
+        assert!(target_dir.join(manual).exists());
+        assert!(target_dir.join(safety).exists());
+        assert!(target_dir.join(partial).exists());
+        assert!(target_dir.join(renamed).exists());
+        assert!(target_dir.join(subdir).is_dir());
+        #[cfg(unix)]
+        assert!(target_dir
+            .join("dukkana-backup-automatic-20250101T090000Z-ffffffff.age")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        // Reject keep_count == 0.
+        assert_eq!(
+            prune_automatic_backups(&target_dir, 0, None),
+            Err(Failure::OperationFailed)
+        );
+    }
+
+    #[test]
+    fn settings_round_trip_and_reject_relative_paths() {
+        let scratch = Scratch::new();
+        let dir = scratch.path();
+        assert_eq!(load_settings(&dir).unwrap(), BackupSettings::default());
+
+        let relative = BackupSettings {
+            automatic_target: Some("relative/backups".to_owned()),
+        };
+        assert_eq!(
+            save_settings(&dir, &relative),
+            Err(Failure::BackupTargetUnavailable)
+        );
+
+        let target = tempfile::tempdir().unwrap();
+        let canonical = target.path().canonicalize().unwrap();
+        let saved = BackupSettings {
+            automatic_target: Some(canonical.to_string_lossy().into_owned()),
+        };
+        save_settings(&dir, &saved).unwrap();
+        assert_eq!(load_settings(&dir).unwrap(), saved);
+
+        save_settings(&dir, &BackupSettings::default()).unwrap();
+        assert_eq!(load_settings(&dir).unwrap(), BackupSettings::default());
+
+        // Malformed JSON rejected.
+        let settings_path = dir.join(AUTOMATIC_SETTINGS_FILE);
+        fs::write(&settings_path, b"{not json").unwrap();
+        assert_eq!(load_settings(&dir), Err(Failure::OperationFailed));
+
+        // Relative target in persisted JSON rejected.
+        fs::write(&settings_path, br#"{"automatic_target":"relative/path"}"#).unwrap();
+        assert_eq!(load_settings(&dir), Err(Failure::OperationFailed));
+
+        // Oversized (>16 KiB) settings file rejected.
+        let oversized = vec![b' '; (MAX_SETTINGS_BYTES + 1) as usize];
+        fs::write(&settings_path, oversized).unwrap();
+        assert_eq!(load_settings(&dir), Err(Failure::OperationFailed));
+
+        // Directory in place of settings file rejected.
+        fs::remove_file(&settings_path).unwrap();
+        fs::create_dir(&settings_path).unwrap();
+        assert_eq!(load_settings(&dir), Err(Failure::OperationFailed));
+        fs::remove_dir(&settings_path).unwrap();
+
+        // Symlink in place of settings file rejected.
+        #[cfg(unix)]
+        {
+            let real_file = dir.join("real-settings.json");
+            fs::write(&real_file, b"{}").unwrap();
+            std::os::unix::fs::symlink(&real_file, &settings_path).unwrap();
+            assert_eq!(load_settings(&dir), Err(Failure::OperationFailed));
+            fs::remove_file(&settings_path).unwrap();
+        }
+    }
+
+    #[test]
+    fn set_automatic_backup_target_rejects_invalid_and_resets_to_default() {
+        struct DbKeyGuard(PathBuf);
+        impl Drop for DbKeyGuard {
+            fn drop(&mut self) {
+                keys::remove(&self.0);
+            }
+        }
+        let scratch = Scratch::new();
+        let db_dir = scratch.path().join("database");
+        let _key_guard = DbKeyGuard(db_dir.clone());
+        let mut db = Database::acquire(&db_dir).unwrap();
+        db.initialize().unwrap();
+        db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+
+        assert_eq!(
+            db.set_automatic_backup_target(Some(Path::new("relative/dir"))),
+            Err(Failure::BackupTargetUnavailable)
+        );
+        assert_eq!(
+            db.set_automatic_backup_target(Some(&scratch.path().join("does-not-exist"))),
+            Err(Failure::BackupTargetUnavailable)
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let readonly = tempfile::tempdir().unwrap();
+            let readonly_path = readonly.path().canonicalize().unwrap();
+            let original = fs::metadata(&readonly_path).unwrap().permissions();
+            let mut restricted = original.clone();
+            restricted.set_mode(0o555);
+            fs::set_permissions(&readonly_path, restricted).unwrap();
+            let result = db.set_automatic_backup_target(Some(&readonly_path));
+            fs::set_permissions(&readonly_path, original).unwrap();
+            assert_eq!(result, Err(Failure::BackupTargetUnavailable));
+        }
+
+        let target = tempfile::tempdir().unwrap();
+        let canonical = target.path().canonicalize().unwrap();
+        let configured = db.set_automatic_backup_target(Some(&canonical)).unwrap();
+        assert_eq!(configured.path, canonical.to_string_lossy());
+
+        let reset = db.set_automatic_backup_target(None).unwrap();
+        assert_eq!(
+            reset.path,
+            db.default_backup_directory()
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+        );
+        assert_eq!(
+            load_settings(db.directory()).unwrap(),
+            BackupSettings::default()
+        );
+    }
+
+    #[test]
+    fn automatic_backup_integration_prevents_duplicates_conflicts_and_prunes_only_after_success() {
+        struct DbKeyGuard(PathBuf);
+        impl Drop for DbKeyGuard {
+            fn drop(&mut self) {
+                keys::remove(&self.0);
+            }
+        }
+        let scratch = Scratch::new();
+        let db_dir = scratch.path().join("database");
+        let _key_guard = DbKeyGuard(db_dir.clone());
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+        let mut db = Database::acquire(&db_dir).unwrap();
+        db.initialize().unwrap();
+        let recovery_key = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let Status::Ready { database_id, .. } = db.status() else {
+            panic!("expected ready database");
+        };
+
+        // Configure automatic target.
+        let info = db.set_automatic_backup_target(Some(&target_dir)).unwrap();
+        assert_eq!(info.path, target_dir.to_string_lossy());
+        assert!(info.writable);
+
+        // Seed 7 existing automatic copies plus a manual and safety copy.
+        for day in 1..=7u8 {
+            let name = format!("dukkana-backup-automatic-202612{day:02}T080000Z-0000000{day}.age");
+            fs::write(target_dir.join(&name), format!("old-auto-{day}")).unwrap();
+        }
+        let manual = db.create_manual_backup(Some(&target_dir), |_| {}).unwrap();
+        let safety = db.create_safety_backup(&target_dir, |_| {}).unwrap();
+
+        // Maintenance guard blocks concurrent automatic/manual backups.
+        {
+            let _guard = db.acquire_maintenance_guard().unwrap();
+            assert_eq!(
+                db.create_manual_backup(Some(&target_dir), |_| {}),
+                Err(Failure::BackupInProgress)
+            );
+            assert_eq!(
+                db.run_automatic_backup_if_due(|_| {}),
+                Err(Failure::BackupInProgress)
+            );
+        }
+
+        // First automatic run succeeds, verifies container, logs audit, and prunes only oldest.
+        let today = {
+            let conn = db.connection.as_ref().unwrap();
+            local_today(conn).unwrap()
+        };
+        let mut stages = Vec::new();
+        let first = db
+            .run_automatic_backup_at(None, &today, |stage| stages.push(stage))
+            .unwrap()
+            .expect("expected automatic backup to run when due");
+        assert!(first.verified);
+        assert_eq!(first.kind, BackupKind::Automatic);
+        assert!(is_automatic_backup_filename(&first.file_name));
+        assert_eq!(stages.last(), Some(&BackupStage::Complete));
+
+        let meta = verify_archive_file(
+            &first.path,
+            recovery_key.as_bytes(),
+            &scratch.path(),
+            Some(&database_id),
+        )
+        .unwrap();
+        assert_eq!(meta.kind, BackupKind::Automatic);
+        assert_eq!(meta.database_id, database_id);
+
+        // Exactly 7 automatic copies retained; oldest (day 1) pruned; manual and safety kept.
+        assert_eq!(
+            count_automatic_backups(&target_dir),
+            AUTOMATIC_RETENTION_COUNT
+        );
+        assert!(!target_dir
+            .join("dukkana-backup-automatic-20261201T080000Z-00000001.age")
+            .exists());
+        assert!(first.path.exists());
+        assert!(manual.path.exists());
+        assert!(safety.path.exists());
+
+        // Same local day does not create a duplicate automatic backup.
+        let duplicate = db.run_automatic_backup_at(None, &today, |_| {}).unwrap();
+        assert!(duplicate.is_none());
+
+        // Status reflects completed_today, retention count, and last automatic success.
+        let default_target = db.default_backup_directory();
+        let status = db.backup_status(&default_target).unwrap();
+        assert_eq!(
+            status.automatic_schedule,
+            AutomaticScheduleState::CompletedToday
+        );
+        assert_eq!(status.automatic_retention_count, AUTOMATIC_RETENTION_COUNT);
+        assert_eq!(status.automatic_retained_copies, AUTOMATIC_RETENTION_COUNT);
+        assert!(status.last_automatic_success_at.is_some());
+        assert_eq!(
+            status.last_automatic_attempt_outcome.as_deref(),
+            Some("success")
+        );
+
+        // Audit log records backup_automatic without secrets.
+        let conn = db.connection.as_ref().unwrap();
+        let audit_dump: String = conn
+            .query_row(
+                "SELECT group_concat(operation || ':' || outcome, ',') FROM audit_events",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(audit_dump.contains("backup_automatic:success"));
+        assert!(!audit_dump.contains(recovery_key.as_str()));
+
+        // Missing configured destination on a later day fails visibly without fallback or pruning.
+        let missing_dir = target_dir.join("unplugged-drive");
+        let mut fail_stages = Vec::new();
+        let fail_result = db.run_automatic_backup_at(Some(&missing_dir), "2099-01-01", |stage| {
+            fail_stages.push(stage)
+        });
+        assert_eq!(fail_result, Err(Failure::BackupTargetUnavailable));
+        assert_eq!(fail_stages, vec![BackupStage::Failed]);
+        assert!(!default_target.exists());
+        assert_eq!(
+            count_automatic_backups(&target_dir),
+            AUTOMATIC_RETENTION_COUNT
+        );
+        assert!(manual.path.exists());
+        assert!(safety.path.exists());
+        let after_fail = db.backup_status(&default_target).unwrap();
+        assert_eq!(
+            after_fail.last_automatic_attempt_outcome.as_deref(),
+            Some("failure")
+        );
     }
 }
