@@ -13,6 +13,16 @@ const baseStatus = {
   lastAttemptAt: '2027-01-01T22:35:00.000Z',
   lastAttemptOutcome: 'failure' as const,
   lastAttemptKind: 'manual' as const,
+  automaticTarget: null,
+  automaticEffectiveTarget: '/shop/data/backups',
+  automaticSameDisk: true,
+  automaticTargetAvailable: true,
+  automaticSchedule: 'completed_today' as const,
+  automaticRetentionCount: 7,
+  automaticRetainedCopies: 4,
+  lastAutomaticSuccessAt: '2027-01-01T22:15:00.000Z',
+  lastAutomaticAttemptAt: '2027-01-01T22:15:00.000Z',
+  lastAutomaticAttemptOutcome: 'success' as const,
 };
 
 function render(locale: AppLocale, overrides: Partial<BackupPanelViewProps> = {}) {
@@ -84,5 +94,57 @@ describe('BackupPanelView', () => {
     const html = render(locale, { error: 'backup_target_full' });
     expect(html).toContain('role="alert"');
     expect(html).toContain(i18n.t('backup.errors.backup_target_full'));
+  });
+
+  it.each(['ar', 'en'] as const)(
+    'renders automatic schedule, retention, localized last automatic success, and unavailable target warning in %s',
+    async (locale) => {
+      await i18n.changeLanguage(locale);
+      const html = render(locale, {
+        status: {
+          ...baseStatus,
+          automaticTarget: '/Volumes/Missing',
+          automaticEffectiveTarget: '/Volumes/Missing',
+          automaticSameDisk: false,
+          automaticTargetAvailable: false,
+          automaticSchedule: 'due',
+          automaticRetainedCopies: 7,
+          lastAutomaticAttemptOutcome: 'failure',
+        },
+      });
+      expect(html).toContain(i18n.t('backup.automatic.due'));
+      expect(html).toContain('7 / 7');
+      expect(html).toContain(formatLocalTimestamp(baseStatus.lastAutomaticSuccessAt, locale, 'Asia/Riyadh'));
+      expect(html).not.toMatch(/[\u0660-\u0669]/);
+      expect(html).toContain(i18n.t('backup.automatic.targetUnavailable'));
+      expect(html).toContain(i18n.t('backup.automatic.lastAttemptFailed'));
+    },
+  );
+
+  it('shows completed_today state and automatic target save/reset controls appropriately', async () => {
+    await i18n.changeLanguage('en');
+    const htmlWithControls = render('en', {
+      customPath: '/Volumes/USB/backups',
+      status: {
+        ...baseStatus,
+        automaticTarget: '/Volumes/USB/old-backups',
+        automaticEffectiveTarget: '/Volumes/USB/old-backups',
+        automaticSchedule: 'completed_today',
+      },
+      onSaveAutomaticTarget: vi.fn(),
+      onResetAutomaticTarget: vi.fn(),
+    });
+    expect(htmlWithControls).toContain(i18n.t('backup.automatic.completedToday'));
+    expect(htmlWithControls).toContain('data-testid="backup-automatic-save-target"');
+    expect(htmlWithControls).toContain('data-testid="backup-automatic-reset-target"');
+
+    const htmlWithoutControls = render('en', {
+      customPath: '',
+      status: { ...baseStatus, automaticTarget: null },
+      onSaveAutomaticTarget: vi.fn(),
+      onResetAutomaticTarget: vi.fn(),
+    });
+    expect(htmlWithoutControls).not.toContain('data-testid="backup-automatic-save-target"');
+    expect(htmlWithoutControls).not.toContain('data-testid="backup-automatic-reset-target"');
   });
 });

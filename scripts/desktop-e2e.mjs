@@ -23,6 +23,7 @@ const id = 'io.github.majedsiefalnasr.dukkana.e2e';
 const directory = windows ? join(process.env.APPDATA, id) : join(homedir(), 'Library', 'Application Support', id);
 const store = join(directory, 'preferences.json');
 const database = join(directory, 'database');
+const backups = join(directory, 'backups');
 let testKeyCreated = false;
 const osLocale = windows
   ? execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-WinUserLanguageList)[0].LanguageTag'], {
@@ -503,5 +504,6 @@ try {
   });
   await cleanupTestKey();
   await rm(database, { recursive: true, force: true });
+  await rm(backups, { recursive: true, force: true });
   await rmdir(directory);
 }

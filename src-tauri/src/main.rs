@@ -4,10 +4,37 @@ mod database;
 mod measure;
 mod server;
 
-use std::{path::PathBuf, sync::Mutex, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
 use tauri::{Emitter, Manager};
 
 type LocalDatabase = Mutex<Option<database::Database>>;
+
+struct MaintenanceBusy(Arc<AtomicBool>);
+
+struct BusyGuard(Arc<AtomicBool>);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn try_acquire_busy(busy: &Arc<AtomicBool>) -> Result<BusyGuard, database::Failure> {
+    busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map(|_| BusyGuard(Arc::clone(busy)))
+        .map_err(|_| database::Failure::BackupInProgress)
+}
+
+struct SchedulerStop(Arc<AtomicBool>);
+
+const AUTOMATIC_CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 async fn database_operation<T: Send + 'static>(
     app: tauri::AppHandle,
@@ -88,6 +115,7 @@ async fn database_confirm(app: tauri::AppHandle, saved: bool) -> database::Statu
 #[derive(Clone, serde::Serialize)]
 struct BackupProgressEvent {
     stage: database::backup::BackupStage,
+    kind: database::backup::BackupKind,
 }
 
 #[tauri::command]
@@ -126,22 +154,103 @@ async fn backup_inspect_target(
 }
 
 #[tauri::command]
+async fn backup_set_automatic_target(
+    app: tauri::AppHandle,
+    target_path: Option<String>,
+) -> Result<database::backup::BackupTargetInfo, database::Failure> {
+    let busy = Arc::clone(&app.state::<MaintenanceBusy>().0);
+    let guard = try_acquire_busy(&busy)?;
+    let result = database_operation(app, move |db| {
+        let override_path = target_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        db.set_automatic_backup_target(override_path.as_deref())
+    })
+    .await;
+    drop(guard);
+    result
+}
+
+#[tauri::command]
 async fn backup_create_manual(
     app: tauri::AppHandle,
     target_path: Option<String>,
 ) -> Result<database::backup::BackupRecord, database::Failure> {
+    let busy = Arc::clone(&app.state::<MaintenanceBusy>().0);
+    let guard = try_acquire_busy(&busy)?;
     let emitter = app.clone();
-    database_operation(app, move |db| {
+    let result = database_operation(app, move |db| {
         let override_path = target_path
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
         db.create_manual_backup(override_path.as_deref(), |stage| {
-            let _ = emitter.emit("backup-progress", BackupProgressEvent { stage });
+            let _ = emitter.emit(
+                "backup-progress",
+                BackupProgressEvent {
+                    stage,
+                    kind: database::backup::BackupKind::Manual,
+                },
+            );
         })
     })
-    .await
+    .await;
+    drop(guard);
+    result
+}
+
+async fn run_automatic_backup_task(
+    app: tauri::AppHandle,
+) -> Result<Option<database::backup::BackupRecord>, database::Failure> {
+    let busy = Arc::clone(&app.state::<MaintenanceBusy>().0);
+    let guard = try_acquire_busy(&busy)?;
+    let emitter = app.clone();
+    let result = database_operation(app, move |db| {
+        db.run_automatic_backup_if_due(|stage| {
+            let _ = emitter.emit(
+                "backup-progress",
+                BackupProgressEvent {
+                    stage,
+                    kind: database::backup::BackupKind::Automatic,
+                },
+            );
+        })
+    })
+    .await;
+    drop(guard);
+    result
+}
+
+#[tauri::command]
+async fn backup_run_automatic_if_due(
+    app: tauri::AppHandle,
+) -> Result<Option<database::backup::BackupRecord>, database::Failure> {
+    run_automatic_backup_task(app).await
+}
+
+fn spawn_automatic_backup_scheduler(app: tauri::AppHandle, stop: Arc<AtomicBool>) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(AUTOMATIC_CHECK_INTERVAL);
+        // First tick fires immediately on launch for catch-up; subsequent ticks run while open.
+        loop {
+            interval.tick().await;
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let db_exists = app
+                .path()
+                .app_data_dir()
+                .map(|dir| dir.join("database").join("protected.db").exists())
+                .unwrap_or(false);
+            if !db_exists {
+                continue;
+            }
+            let _ = run_automatic_backup_task(app.clone()).await;
+        }
+    });
 }
 
 type EmbeddedServer = Mutex<Option<server::Server>>;
@@ -256,6 +365,8 @@ fn main() {
         .manage(measure::Measurement::new(started, options))
         .manage(EmbeddedServer::new(None))
         .manage(LocalDatabase::new(None))
+        .manage(MaintenanceBusy(Arc::new(AtomicBool::new(false))))
+        .manage(SchedulerStop(Arc::new(AtomicBool::new(false))))
         .invoke_handler(tauri::generate_handler![
             shell_ready,
             server_status,
@@ -266,7 +377,9 @@ fn main() {
             database_confirm,
             backup_status,
             backup_inspect_target,
+            backup_set_automatic_target,
             backup_create_manual,
+            backup_run_automatic_if_due,
             #[cfg(feature = "desktop-e2e")]
             e2e_minimize,
             #[cfg(feature = "desktop-e2e")]
@@ -295,12 +408,17 @@ fn main() {
                 .lock()
                 .expect("server state poisoned") = server;
             measure::start_watchdog(app.handle());
+            let stop = Arc::clone(&app.state::<SchedulerStop>().0);
+            spawn_automatic_backup_scheduler(app.handle().clone(), stop);
             Ok(())
         })
         .build(context)
         .expect("failed to build Dukkana")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                if let Some(stop) = app.try_state::<SchedulerStop>() {
+                    stop.0.store(true, Ordering::Release);
+                }
                 let server = app
                     .try_state::<EmbeddedServer>()
                     .and_then(|state| state.lock().expect("server state poisoned").take());

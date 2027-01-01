@@ -11,6 +11,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use zeroize::Zeroizing;
@@ -40,6 +44,7 @@ pub enum Failure {
     BackupTargetFull,
     BackupTooLarge,
     BackupVerificationFailed,
+    BackupInProgress,
 }
 
 #[derive(Clone, Serialize)]
@@ -69,6 +74,16 @@ pub struct Database {
     // The connection drops before the exclusive directory lock is released.
     connection: Option<Connection>,
     _owner: File,
+    maintenance_busy: Arc<AtomicBool>,
+}
+
+/// Guards against conflicting concurrent backup or maintenance runs on a `Database`.
+pub struct MaintenanceGuard(Arc<AtomicBool>);
+
+impl Drop for MaintenanceGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 fn random_key() -> Result<Zeroizing<Key>> {
@@ -186,6 +201,37 @@ fn publish_file(from: &Path, to: &Path) -> Result<()> {
     }
 }
 
+pub(super) fn replace_file(from: &Path, to: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::{
+            core::PCWSTR,
+            Win32::Storage::FileSystem::{
+                MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            },
+        };
+        let from: Vec<u16> = from.as_os_str().encode_wide().chain([0]).collect();
+        let to: Vec<u16> = to.as_os_str().encode_wide().chain([0]).collect();
+        unsafe {
+            MoveFileExW(
+                PCWSTR(from.as_ptr()),
+                PCWSTR(to.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|_| Failure::StorageUnavailable)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(from, to).map_err(|_| Failure::StorageUnavailable)?;
+        if let Some(parent) = to.parent() {
+            sync_directory(parent)?;
+        }
+        Ok(())
+    }
+}
+
 fn quick_check(db: &Connection) -> Result<()> {
     let check: String = db
         .pragma_query_value(None, "quick_check", |row| row.get(0))
@@ -279,6 +325,7 @@ impl Database {
             directory,
             connection: None,
             _owner: owner,
+            maintenance_busy: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -766,6 +813,48 @@ impl Database {
             .join("backups")
     }
 
+    pub fn acquire_maintenance_guard(&self) -> Result<MaintenanceGuard> {
+        self.maintenance_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| MaintenanceGuard(Arc::clone(&self.maintenance_busy)))
+            .map_err(|_| Failure::BackupInProgress)
+    }
+
+    pub fn set_automatic_backup_target(
+        &mut self,
+        target: Option<&Path>,
+    ) -> Result<backup::BackupTargetInfo> {
+        if !matches!(self.status_result()?, Status::Ready { .. }) {
+            return Err(Failure::OperationFailed);
+        }
+        let default_target = self.default_backup_directory();
+        match target {
+            Some(path) => {
+                let info = backup::inspect_target(&self.directory, path)?;
+                if !info.writable {
+                    return Err(Failure::BackupTargetUnavailable);
+                }
+                backup::save_settings(
+                    &self.directory,
+                    &backup::BackupSettings {
+                        automatic_target: Some(info.path.clone()),
+                    },
+                )?;
+                Ok(info)
+            }
+            None => {
+                backup::save_settings(
+                    &self.directory,
+                    &backup::BackupSettings {
+                        automatic_target: None,
+                    },
+                )?;
+                let resolved = backup::resolve_target(&self.directory, &default_target, None)?;
+                backup::inspect_target(&self.directory, &resolved)
+            }
+        }
+    }
+
     pub fn backup_status(&mut self, default_target: &Path) -> Result<backup::BackupStatus> {
         if !matches!(self.status_result()?, Status::Ready { .. }) {
             return Err(Failure::OperationFailed);
@@ -796,8 +885,7 @@ impl Database {
         result
     }
 
-    /// `None` selects the default local folder. Resolution failures are audited like any other.
-    pub fn create_backup(
+    fn create_backup_unlocked(
         &mut self,
         target: Option<&Path>,
         kind: backup::BackupKind,
@@ -808,6 +896,121 @@ impl Database {
         }
         let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
         self.create_backup_on_connection(db, target, kind, true, on_progress)
+    }
+
+    /// `None` selects the default local folder. Resolution failures are audited like any other.
+    pub fn create_backup(
+        &mut self,
+        target: Option<&Path>,
+        kind: backup::BackupKind,
+        on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<backup::BackupRecord> {
+        let _guard = self.acquire_maintenance_guard()?;
+        self.create_backup_unlocked(target, kind, on_progress)
+    }
+
+    /// Runs a daily automatic Backup if none has succeeded on the current local calendar day.
+    /// Uses the configured automatic destination with no silent fallback to default.
+    /// Prunes older automatic copies only after the new Backup succeeds and is verified.
+    pub fn run_automatic_backup_if_due(
+        &mut self,
+        on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<Option<backup::BackupRecord>> {
+        let _guard = self.acquire_maintenance_guard()?;
+        if !matches!(self.status_result()?, Status::Ready { .. }) {
+            return Ok(None);
+        }
+        let today = {
+            let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
+            backup::local_today(db)?
+        };
+        self.run_automatic_backup_inner(None, &today, on_progress)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_automatic_backup_at(
+        &mut self,
+        target_override: Option<&Path>,
+        now_local_date: &str,
+        on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<Option<backup::BackupRecord>> {
+        let _guard = self.acquire_maintenance_guard()?;
+        if !matches!(self.status_result()?, Status::Ready { .. }) {
+            return Ok(None);
+        }
+        self.run_automatic_backup_inner(target_override, now_local_date, on_progress)
+    }
+
+    fn run_automatic_backup_inner(
+        &mut self,
+        target_override: Option<&Path>,
+        now_local_date: &str,
+        mut on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<Option<backup::BackupRecord>> {
+        let last_auto_date = {
+            let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
+            backup::last_automatic_success(db)?.map(|(_, date)| date)
+        };
+        if backup::evaluate_automatic_schedule(now_local_date, last_auto_date.as_deref())
+            == backup::AutomaticScheduleState::CompletedToday
+        {
+            return Ok(None);
+        }
+
+        let configured = match target_override {
+            Some(path) => Some(path.to_path_buf()),
+            None => match backup::load_settings(&self.directory) {
+                Ok(settings) => settings.automatic_target.map(PathBuf::from),
+                Err(error) => {
+                    on_progress(backup::BackupStage::Failed);
+                    if let Some(db) = self.connection.as_ref() {
+                        let _ = audit(
+                            db,
+                            backup::BackupKind::Automatic.audit_operation(),
+                            "failure",
+                        );
+                    }
+                    return Err(error);
+                }
+            },
+        };
+        let default_target = self.default_backup_directory();
+        let target_result = match configured {
+            Some(path) => backup::inspect_target(&self.directory, &path).and_then(|info| {
+                if info.writable {
+                    Ok(PathBuf::from(info.path))
+                } else {
+                    Err(Failure::BackupTargetUnavailable)
+                }
+            }),
+            None => backup::resolve_target(&self.directory, &default_target, None),
+        };
+        let target = match target_result {
+            Ok(path) => path,
+            Err(error) => {
+                on_progress(backup::BackupStage::Failed);
+                if let Some(db) = self.connection.as_ref() {
+                    let _ = audit(
+                        db,
+                        backup::BackupKind::Automatic.audit_operation(),
+                        "failure",
+                    );
+                }
+                return Err(error);
+            }
+        };
+
+        let record =
+            self.create_backup_unlocked(Some(&target), backup::BackupKind::Automatic, on_progress)?;
+        // Prune older automatic backups strictly after the new backup succeeded and was verified.
+        if let Err(error) = backup::prune_automatic_backups(
+            &target,
+            backup::AUTOMATIC_RETENTION_COUNT,
+            Some(&record.file_name),
+        ) {
+            eprintln!("automatic backup pruning failed (reason={error:?})");
+        }
+        Ok(Some(record))
     }
 
     pub fn create_manual_backup(
