@@ -190,6 +190,14 @@ export function DatabaseSetupView({
       {!busy && status.state === 'recovery_required' && (
         <div className="space-y-2">
           <p role="alert">{t(`database.errors.${status.reason}`)}</p>
+          {(status.reason === 'migration_failed' ||
+            status.reason === 'schema_unsupported' ||
+            status.reason === 'backup_target_unavailable' ||
+            status.reason === 'backup_target_full' ||
+            status.reason === 'backup_too_large' ||
+            status.reason === 'backup_verification_failed') && (
+            <p className="text-sm text-muted-foreground">{t('database.recoveryGuidance')}</p>
+          )}
           <Button disabled={busy} onClick={onRetry}>
             {t('database.retry')}
           </Button>

@@ -1,10 +1,11 @@
 //! Local database ownership and setup lifecycle. Only IPC setup explicitly returns a recovery key.
 pub mod backup;
 mod keys;
+mod migrations;
 mod recovery;
+use migrations::{validate_schema, SCHEMA_VERSION};
 pub use recovery::set_resource_directory;
 use rusqlite::{Connection, OpenFlags};
-use rusqlite_migration::{Migrations, M};
 use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
@@ -16,7 +17,6 @@ use zeroize::Zeroizing;
 
 type Key = [u8; 32];
 type Result<T> = std::result::Result<T, Failure>;
-const SCHEMA_VERSION: u32 = 1;
 const DATABASE: &str = "protected.db";
 const STAGING: &str = "initializing.db";
 
@@ -213,63 +213,12 @@ fn schema(db: &Connection) -> Result<u32> {
         .map_err(|_| Failure::SchemaUnsupported)
 }
 
-const SCHEMA_OBJECTS: [(&str, &str, &str); 4] = [
-    ("database_metadata", "table", "CREATE TABLE database_metadata (
-        singleton INTEGER PRIMARY KEY CHECK(singleton = 1), database_id TEXT NOT NULL,
-        database_key_id TEXT NOT NULL, recovery_key_id TEXT NOT NULL,
-        encryption_format TEXT NOT NULL, recovery_format TEXT NOT NULL,
-        recovery_key BLOB NOT NULL CHECK(length(recovery_key) = 77), recovery_recipient TEXT NOT NULL CHECK(length(recovery_recipient) = 1959),
-        recovery_saved INTEGER NOT NULL CHECK(recovery_saved IN (0,1)))"),
-    ("audit_events", "table", "CREATE TABLE audit_events (id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-        operation TEXT NOT NULL, outcome TEXT NOT NULL, actor TEXT)"),
-    ("audit_no_update", "trigger", "CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit append only'); END"),
-    ("audit_no_delete", "trigger", "CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_events BEGIN SELECT RAISE(ABORT, 'audit append only'); END"),
-];
-
-fn migrate(db: &mut Connection) -> Result<()> {
-    let sql = SCHEMA_OBJECTS.map(|(_, _, sql)| sql).join(";\n");
-    Migrations::new(vec![M::up(&sql)])
-        .to_latest(db)
-        .map_err(|_| Failure::MigrationFailed)
-}
-
-fn validate_schema(db: &Connection) -> Result<()> {
-    let count: u32 = db
-        .query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|_| Failure::SchemaUnsupported)?;
-    if count as usize != SCHEMA_OBJECTS.len() {
-        return Err(Failure::SchemaUnsupported);
+fn log_diagnostic(event: &str, reason: Failure, schema_version: Option<u32>) {
+    if let Some(version) = schema_version {
+        eprintln!("database event={event} reason={reason:?} schema_version={version}");
+    } else {
+        eprintln!("database event={event} reason={reason:?}");
     }
-    for object in SCHEMA_OBJECTS {
-        validate_schema_object(db, object)?;
-    }
-    Ok(())
-}
-
-fn validate_schema_object(
-    db: &Connection,
-    (name, kind, expected): (&str, &str, &str),
-) -> Result<()> {
-    let sql: String = db
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name=? AND type=?",
-            [name, kind],
-            |row| row.get(0),
-        )
-        .map_err(|_| Failure::SchemaUnsupported)?;
-    if sql != expected {
-        return Err(Failure::SchemaUnsupported);
-    }
-    Ok(())
-}
-
-fn audit_schema_valid(db: &Connection) -> bool {
-    SCHEMA_OBJECTS[1..].iter().all(|&object| validate_schema_object(db, object).is_ok())
-        && matches!(db.query_row("SELECT count(*) FROM sqlite_schema WHERE tbl_name='audit_events' AND type='trigger'", [], |row| row.get::<_,u32>(0)), Ok(2))
 }
 
 fn valid_identity(value: &str) -> bool {
@@ -341,41 +290,120 @@ impl Database {
         &mut self,
         load: impl FnOnce(&Path) -> Result<Zeroizing<Key>>,
     ) -> Result<()> {
+        self.open_with_key_store_and_plan(load, &migrations::PRODUCTION_PLAN, None)
+    }
+
+    fn open_with_key_store_and_plan(
+        &mut self,
+        load: impl FnOnce(&Path) -> Result<Zeroizing<Key>>,
+        plan: &migrations::MigrationPlan<'_>,
+        safety_backup_target: Option<&Path>,
+    ) -> Result<()> {
         let path = self.directory.join(DATABASE);
         verify_file(&path)?;
         let key = load(&self.directory)?;
         let mut db = connect(&path, &key)?;
-        if schema(&db)? != SCHEMA_VERSION {
+        let current_version = schema(&db)?;
+        // Reject unsupported newer or too-old schemas before configuring WAL or writing anything.
+        if current_version == 0
+            || current_version < plan.min_supported_version
+            || current_version > plan.target_version
+        {
+            log_diagnostic(
+                "schema_rejected",
+                Failure::SchemaUnsupported,
+                Some(current_version),
+            );
             return Err(Failure::SchemaUnsupported);
         }
-        quick_check(&db)?;
-        if let Err(reason) = validate_schema(&db) {
-            if audit_schema_valid(&db) {
+        quick_check(&db).inspect_err(|&reason| {
+            log_diagnostic("database_open", reason, Some(current_version));
+        })?;
+        if current_version < plan.target_version {
+            self.upgrade_connection(&mut db, current_version, plan, safety_backup_target)?;
+        }
+        if let Err(reason) = migrations::validate_schema_objects(&db, plan.objects) {
+            if migrations::audit_schema_valid_for(&db, plan.audit_objects) {
                 let _ = audit(&db, "database_open", "failure");
             }
+            log_diagnostic("schema_validation", reason, Some(plan.target_version));
             return Err(reason);
         }
         // Once the current audit schema and integrity are verified, failures can be recorded safely.
-        if let Err(reason) =
-            Self::connection_status(&db).and_then(|_| Self::verify_recovery_binding(&db))
+        if let Err(reason) = Self::connection_status_for(&db, plan.target_version)
+            .and_then(|_| Self::verify_recovery_binding(&db))
         {
             let _ = audit(&db, "database_open", "failure");
+            log_diagnostic("metadata_validation", reason, Some(plan.target_version));
             return Err(reason);
         }
         if let Err(reason) = configure(&db) {
             let _ = audit(&db, "database_open", "failure");
+            log_diagnostic("wal_configure", reason, Some(plan.target_version));
             return Err(reason);
         }
         let recorded = record_open(&mut db);
         if let Err(reason) = recorded {
             let _ = audit(&db, "database_open", "failure");
+            log_diagnostic("audit_open", reason, Some(plan.target_version));
             return Err(reason);
         }
         self.connection = Some(db);
         Ok(())
     }
 
+    fn upgrade_connection(
+        &self,
+        db: &mut Connection,
+        current_version: u32,
+        plan: &migrations::MigrationPlan<'_>,
+        safety_backup_target: Option<&Path>,
+    ) -> Result<()> {
+        let audit_valid = migrations::audit_schema_valid_for(db, plan.audit_objects);
+        if let Err(reason) = Self::connection_status_for(db, current_version)
+            .and_then(|_| Self::verify_recovery_binding(db))
+        {
+            if audit_valid {
+                let _ = audit(db, "schema_migration", "failure");
+            }
+            log_diagnostic("upgrade_preflight", reason, Some(current_version));
+            return Err(reason);
+        }
+        // A verified Safety Backup MUST succeed before any schema migration runs.
+        if let Err(reason) = self.create_backup_on_connection(
+            db,
+            safety_backup_target,
+            backup::BackupKind::Safety,
+            audit_valid,
+            |_| {},
+        ) {
+            if audit_valid {
+                let _ = audit(db, "schema_migration", "blocked");
+            }
+            log_diagnostic("upgrade_backup_blocked", reason, Some(current_version));
+            return Err(reason);
+        }
+        let result = migrations::run_upgrade(db, current_version, plan, |tx| {
+            Self::connection_status_for(tx, plan.target_version)
+                .and_then(|_| Self::verify_recovery_binding(tx))
+                .map_err(|_| Failure::MigrationFailed)?;
+            audit(tx, "schema_migration", "success").map_err(|_| Failure::MigrationFailed)
+        });
+        if let Err(reason) = result {
+            if migrations::audit_schema_valid_for(db, plan.audit_objects) {
+                let _ = audit(db, "schema_migration", "failure");
+            }
+            log_diagnostic("upgrade_failed", reason, Some(current_version));
+            return Err(reason);
+        }
+        Ok(())
+    }
+
     fn connection_status(db: &Connection) -> Result<Status> {
+        Self::connection_status_for(db, SCHEMA_VERSION)
+    }
+
+    fn connection_status_for(db: &Connection, schema_version: u32) -> Result<Status> {
         let (id, key_id, recovery_id, saved, format, recovery_format, recipient): (String, String, String, i64, String, String, String) = db.query_row("SELECT database_id,database_key_id,recovery_key_id,recovery_saved,encryption_format,recovery_format,recovery_recipient FROM database_metadata WHERE singleton=1", [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?))).map_err(|_| Failure::DatabaseInvalid)?;
         let identity = Zeroizing::new(
             db.query_row(
@@ -408,7 +436,7 @@ impl Database {
         Ok(if saved == 1 {
             Status::Ready {
                 database_id: id,
-                schema_version: SCHEMA_VERSION,
+                schema_version,
             }
         } else {
             Status::ConfirmationRequired
@@ -614,7 +642,7 @@ impl Database {
             }
         }
         match schema(&db)? {
-            0 => migrate(&mut db)?,
+            0 => migrations::run_fresh(&mut db, &migrations::PRODUCTION_PLAN)?,
             SCHEMA_VERSION => (),
             _ => return Err(Failure::SchemaUnsupported),
         }
@@ -746,27 +774,40 @@ impl Database {
         backup::read_status(db, &self.directory, default_target)
     }
 
-    /// `None` selects the default local folder. Resolution failures are audited like any other.
-    pub fn create_backup(
-        &mut self,
+    fn create_backup_on_connection(
+        &self,
+        db: &Connection,
         target: Option<&Path>,
         kind: backup::BackupKind,
+        record_audit: bool,
         mut on_progress: impl FnMut(backup::BackupStage),
     ) -> Result<backup::BackupRecord> {
-        if !matches!(self.status_result()?, Status::Ready { .. }) {
-            return Err(Failure::OperationFailed);
-        }
         let default_target = self.default_backup_directory();
-        let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
         let result = match target {
             Some(path) => Ok(path.to_path_buf()),
             None => backup::resolve_target(&self.directory, &default_target, None)
                 .inspect_err(|_| on_progress(backup::BackupStage::Failed)),
         }
         .and_then(|target| backup::create(db, &self.directory, &target, kind, on_progress));
-        let outcome = if result.is_ok() { "success" } else { "failure" };
-        let _ = audit(db, kind.audit_operation(), outcome);
+        if record_audit {
+            let outcome = if result.is_ok() { "success" } else { "failure" };
+            let _ = audit(db, kind.audit_operation(), outcome);
+        }
         result
+    }
+
+    /// `None` selects the default local folder. Resolution failures are audited like any other.
+    pub fn create_backup(
+        &mut self,
+        target: Option<&Path>,
+        kind: backup::BackupKind,
+        on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<backup::BackupRecord> {
+        if !matches!(self.status_result()?, Status::Ready { .. }) {
+            return Err(Failure::OperationFailed);
+        }
+        let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
+        self.create_backup_on_connection(db, target, kind, true, on_progress)
     }
 
     pub fn create_manual_backup(
@@ -908,7 +949,7 @@ mod tests {
         let key = random_key().unwrap();
         keys::store(&path, &key).unwrap();
         let mut conn = connect(&stage, &key).unwrap();
-        migrate(&mut conn).unwrap();
+        migrations::run_fresh(&mut conn, &migrations::PRODUCTION_PLAN).unwrap();
         drop(conn);
         let mut db = Database::acquire(&path).unwrap();
         assert!(matches!(db.status(), Status::ConfirmationRequired));
@@ -1288,21 +1329,547 @@ mod tests {
         assert!(fs::read(&database).unwrap() == before);
         drop(db);
         let scratch = Scratch::new();
-        let mut db = Database::acquire(&scratch.path()).unwrap();
+        let path = scratch.path();
+        let mut db = Database::acquire(&path).unwrap();
         db.initialize().unwrap();
+        db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
         db.connection
             .as_ref()
             .unwrap()
             .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
             .unwrap();
         drop(db);
-        let mut db = Database::acquire(&scratch.path()).unwrap();
+        let before_newer = fs::read(path.join(DATABASE)).unwrap();
+        let key_before = keys::load(&path).unwrap();
+        let mut db = Database::acquire(&path).unwrap();
         assert!(matches!(
             db.status(),
             Status::RecoveryRequired {
                 reason: Failure::SchemaUnsupported
             }
         ));
+        assert!(db.connection.is_none());
+        assert_eq!(fs::read(path.join(DATABASE)).unwrap(), before_newer);
+        assert_eq!(*keys::load(&path).unwrap(), *key_before);
+        drop(db);
+        // Existing protected database with user_version = 0 is also refused unmodified.
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let key = random_key().unwrap();
+        keys::store(&path, &key).unwrap();
+        let conn = connect(&path.join(DATABASE), &key).unwrap_or_else(|_| {
+            let db = Connection::open(path.join(DATABASE)).unwrap();
+            db.key(None::<&str>, *key, false).unwrap();
+            db.execute_batch("CREATE TABLE stub(id INTEGER PRIMARY KEY);")
+                .unwrap();
+            db
+        });
+        assert_eq!(schema(&conn).unwrap(), 0);
+        drop(conn);
+        let before_zero = fs::read(path.join(DATABASE)).unwrap();
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(matches!(
+            db.status(),
+            Status::RecoveryRequired {
+                reason: Failure::SchemaUnsupported
+            }
+        ));
+        assert!(db.connection.is_none());
+        assert_eq!(fs::read(path.join(DATABASE)).unwrap(), before_zero);
+        assert_eq!(*keys::load(&path).unwrap(), *key);
+    }
+
+    #[test]
+    fn upgrades_across_skipped_versions_with_verified_safety_backup() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let safety_dir = Scratch::new();
+        let mut db = Database::acquire(&path).unwrap();
+        db.initialize().unwrap();
+        let recovery = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let Status::Ready {
+            database_id,
+            schema_version,
+        } = db.status()
+        else {
+            panic!("not ready");
+        };
+        assert_eq!(schema_version, SCHEMA_VERSION);
+        let key_before = keys::load(&path).unwrap();
+        drop(db);
+
+        let v2_step = "CREATE TABLE migration_probe (id INTEGER PRIMARY KEY, singleton_ref INTEGER NOT NULL REFERENCES database_metadata(singleton), label TEXT NOT NULL);\n\
+            INSERT INTO migration_probe(id, singleton_ref, label) SELECT 1, singleton, 'from_v2' FROM database_metadata WHERE singleton = 1;";
+        let v3_step =
+            "ALTER TABLE migration_probe ADD COLUMN migrated_note TEXT NOT NULL DEFAULT 'v3';\n\
+            UPDATE migration_probe SET migrated_note = 'skipped_v2_to_v3' WHERE id = 1;";
+        let steps = [migrations::V1_SCHEMA_SQL, v2_step, v3_step];
+        let v3_objects = [
+            migrations::SCHEMA_OBJECTS[0],
+            migrations::SCHEMA_OBJECTS[1],
+            migrations::SCHEMA_OBJECTS[2],
+            migrations::SCHEMA_OBJECTS[3],
+            (
+                "migration_probe",
+                "table",
+                "CREATE TABLE migration_probe (id INTEGER PRIMARY KEY, singleton_ref INTEGER NOT NULL REFERENCES database_metadata(singleton), label TEXT NOT NULL, migrated_note TEXT NOT NULL DEFAULT 'v3')",
+            ),
+        ];
+        let plan = migrations::MigrationPlan {
+            target_version: 3,
+            min_supported_version: 1,
+            steps: &steps,
+            objects: &v3_objects,
+            audit_objects: &migrations::SCHEMA_OBJECTS[1..],
+        };
+
+        let mut db = Database::acquire(&path).unwrap();
+        db.open_with_key_store_and_plan(keys::load, &plan, Some(&safety_dir.path()))
+            .unwrap();
+        let conn = db.connection.as_ref().unwrap();
+        assert_eq!(schema(conn).unwrap(), 3);
+        let (label, note): (String, String) = conn
+            .query_row(
+                "SELECT label, migrated_note FROM migration_probe WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(label, "from_v2");
+        assert_eq!(note, "skipped_v2_to_v3");
+        // Verify audit trail records Safety Backup and migration success in UTC without secrets.
+        let audit_rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT operation, outcome, occurred_at FROM audit_events")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert!(audit_rows
+            .iter()
+            .any(|(op, outcome, at)| op == "backup_safety"
+                && outcome == "success"
+                && at.ends_with('Z')));
+        assert!(audit_rows
+            .iter()
+            .any(|(op, outcome, at)| op == "schema_migration"
+                && outcome == "success"
+                && at.ends_with('Z')));
+        assert!(!audit_rows
+            .iter()
+            .any(|(op, outcome, at)| op.contains(recovery.as_str())
+                || outcome.contains(recovery.as_str())
+                || at.contains(recovery.as_str())));
+        assert_eq!(*keys::load(&path).unwrap(), *key_before);
+        // Verify Safety Backup archive is present, non-prunable, and decrypts to v1 snapshot.
+        let entries: Vec<PathBuf> = fs::read_dir(safety_dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let file_name = entries[0].file_name().unwrap().to_str().unwrap();
+        assert!(!backup::is_automatic_backup_filename(file_name));
+        let verified = backup::verify_archive_file(
+            &entries[0],
+            recovery.as_bytes(),
+            &path,
+            Some(&database_id),
+        )
+        .unwrap();
+        assert_eq!(verified.kind, backup::BackupKind::Safety);
+        assert_eq!(verified.schema_version, 1);
+        assert_eq!(verified.database_id, database_id);
+    }
+
+    #[test]
+    fn safety_backup_failure_blocks_upgrade_and_preserves_prior_state() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let bad_target = scratch.path().join("not-a-directory");
+        fs::write(&bad_target, b"synthetic blocker").unwrap();
+
+        let mut db = Database::acquire(&path).unwrap();
+        db.initialize().unwrap();
+        let recovery = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let key_before = keys::load(&path).unwrap();
+        drop(db);
+
+        let steps = [
+            migrations::V1_SCHEMA_SQL,
+            "CREATE TABLE should_not_exist (id INTEGER PRIMARY KEY);",
+        ];
+        let v2_objects = [
+            migrations::SCHEMA_OBJECTS[0],
+            migrations::SCHEMA_OBJECTS[1],
+            migrations::SCHEMA_OBJECTS[2],
+            migrations::SCHEMA_OBJECTS[3],
+            (
+                "should_not_exist",
+                "table",
+                "CREATE TABLE should_not_exist (id INTEGER PRIMARY KEY)",
+            ),
+        ];
+        let plan = migrations::MigrationPlan {
+            target_version: 2,
+            min_supported_version: 1,
+            steps: &steps,
+            objects: &v2_objects,
+            audit_objects: &migrations::SCHEMA_OBJECTS[1..],
+        };
+
+        let mut db = Database::acquire(&path).unwrap();
+        assert_eq!(
+            db.open_with_key_store_and_plan(keys::load, &plan, Some(&bad_target)),
+            Err(Failure::BackupTargetUnavailable)
+        );
+        assert!(db.connection.is_none());
+        assert_eq!(*keys::load(&path).unwrap(), *key_before);
+        drop(db);
+
+        // Reopen with production v1 plan and confirm prior state and audit outcomes.
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(matches!(
+            db.status(),
+            Status::Ready {
+                schema_version: 1,
+                ..
+            }
+        ));
+        let conn = db.connection.as_ref().unwrap();
+        assert_eq!(schema(conn).unwrap(), 1);
+        let table_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='should_not_exist')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!table_exists);
+        let audit_rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT operation, outcome, occurred_at FROM audit_events")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert!(audit_rows.iter().all(|(op, outcome, at)| at.ends_with('Z')
+            && !op.contains(recovery.as_str())
+            && !outcome.contains(recovery.as_str())
+            && !at.contains(recovery.as_str())));
+        assert!(audit_rows
+            .iter()
+            .any(|(op, outcome, _)| op == "schema_migration" && outcome == "blocked"));
+        assert!(audit_rows
+            .iter()
+            .any(|(op, outcome, _)| op == "backup_safety" && outcome == "failure"));
+    }
+
+    #[test]
+    fn failed_migration_rolls_back_skipped_versions_and_keeps_safety_backup() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let safety_dir = Scratch::new();
+
+        let mut db = Database::acquire(&path).unwrap();
+        db.initialize().unwrap();
+        let recovery = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let Status::Ready { database_id, .. } = db.status() else {
+            panic!("not ready");
+        };
+        let key_before = keys::load(&path).unwrap();
+        drop(db);
+
+        let steps = [
+            migrations::V1_SCHEMA_SQL,
+            "CREATE TABLE partial_step (id INTEGER PRIMARY KEY); INSERT INTO partial_step VALUES (1);",
+            "INVALID SQL STATEMENT THAT MUST FAIL;",
+        ];
+        let v3_objects = [
+            migrations::SCHEMA_OBJECTS[0],
+            migrations::SCHEMA_OBJECTS[1],
+            migrations::SCHEMA_OBJECTS[2],
+            migrations::SCHEMA_OBJECTS[3],
+            (
+                "partial_step",
+                "table",
+                "CREATE TABLE partial_step (id INTEGER PRIMARY KEY)",
+            ),
+        ];
+        let plan = migrations::MigrationPlan {
+            target_version: 3,
+            min_supported_version: 1,
+            steps: &steps,
+            objects: &v3_objects,
+            audit_objects: &migrations::SCHEMA_OBJECTS[1..],
+        };
+
+        let mut db = Database::acquire(&path).unwrap();
+        assert_eq!(
+            db.open_with_key_store_and_plan(keys::load, &plan, Some(&safety_dir.path())),
+            Err(Failure::MigrationFailed)
+        );
+        assert!(db.connection.is_none());
+        assert_eq!(*keys::load(&path).unwrap(), *key_before);
+        drop(db);
+
+        // Safety Backup was created and verified before the migration attempted step 2/3.
+        let entries: Vec<PathBuf> = fs::read_dir(safety_dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let verified = backup::verify_archive_file(
+            &entries[0],
+            recovery.as_bytes(),
+            &path,
+            Some(&database_id),
+        )
+        .unwrap();
+        assert_eq!(verified.kind, backup::BackupKind::Safety);
+        assert_eq!(verified.schema_version, 1);
+
+        // Reopen with v1 plan: step 2 must be completely rolled back and failure audited.
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(matches!(
+            db.status(),
+            Status::Ready {
+                schema_version: 1,
+                ..
+            }
+        ));
+        let conn = db.connection.as_ref().unwrap();
+        assert_eq!(schema(conn).unwrap(), 1);
+        let partial_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='partial_step')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!partial_exists);
+        let audit_rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT operation, outcome, occurred_at FROM audit_events")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert!(audit_rows.iter().all(|(op, outcome, at)| at.ends_with('Z')
+            && !op.contains(recovery.as_str())
+            && !outcome.contains(recovery.as_str())
+            && !at.contains(recovery.as_str())));
+        assert!(audit_rows
+            .iter()
+            .any(|(op, outcome, _)| op == "schema_migration" && outcome == "failure"));
+        assert!(audit_rows
+            .iter()
+            .any(|(op, outcome, _)| op == "backup_safety" && outcome == "success"));
+    }
+
+    #[test]
+    fn foreign_key_check_failure_rolls_back_skipped_upgrade_and_keeps_safety_backup() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let safety_dir = Scratch::new();
+
+        let mut db = Database::acquire(&path).unwrap();
+        db.initialize().unwrap();
+        let recovery = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let Status::Ready { database_id, .. } = db.status() else {
+            panic!("not ready");
+        };
+        let key_before = keys::load(&path).unwrap();
+        drop(db);
+
+        let v2_step = "CREATE TABLE fk_parent (id INTEGER PRIMARY KEY);\n\
+            CREATE TABLE fk_child (id INTEGER PRIMARY KEY);\n\
+            INSERT INTO fk_child(id) SELECT singleton FROM database_metadata WHERE singleton = 1;";
+        let v3_step = "ALTER TABLE fk_child ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 999 REFERENCES fk_parent(id);";
+        let steps = [migrations::V1_SCHEMA_SQL, v2_step, v3_step];
+        let v3_objects = [
+            migrations::SCHEMA_OBJECTS[0],
+            migrations::SCHEMA_OBJECTS[1],
+            migrations::SCHEMA_OBJECTS[2],
+            migrations::SCHEMA_OBJECTS[3],
+            (
+                "fk_parent",
+                "table",
+                "CREATE TABLE fk_parent (id INTEGER PRIMARY KEY)",
+            ),
+            (
+                "fk_child",
+                "table",
+                "CREATE TABLE fk_child (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL DEFAULT 999 REFERENCES fk_parent(id))",
+            ),
+        ];
+        let plan = migrations::MigrationPlan {
+            target_version: 3,
+            min_supported_version: 1,
+            steps: &steps,
+            objects: &v3_objects,
+            audit_objects: &migrations::AUDIT_SCHEMA_OBJECTS,
+        };
+
+        let mut db = Database::acquire(&path).unwrap();
+        assert_eq!(
+            db.open_with_key_store_and_plan(keys::load, &plan, Some(&safety_dir.path())),
+            Err(Failure::MigrationFailed)
+        );
+        assert!(db.connection.is_none());
+        assert_eq!(*keys::load(&path).unwrap(), *key_before);
+        drop(db);
+
+        let entries: Vec<PathBuf> = fs::read_dir(safety_dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let verified = backup::verify_archive_file(
+            &entries[0],
+            recovery.as_bytes(),
+            &path,
+            Some(&database_id),
+        )
+        .unwrap();
+        assert_eq!(verified.kind, backup::BackupKind::Safety);
+        assert_eq!(verified.schema_version, 1);
+
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(matches!(
+            db.status(),
+            Status::Ready {
+                schema_version: 1,
+                ..
+            }
+        ));
+        let conn = db.connection.as_ref().unwrap();
+        assert_eq!(schema(conn).unwrap(), 1);
+        let fk_table_count: u32 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN ('fk_parent','fk_child')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(fk_table_count, 0);
+        let audit_rows: Vec<(String, String, String)> = conn
+            .prepare("SELECT operation, outcome, occurred_at FROM audit_events")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert!(audit_rows.iter().all(|(op, outcome, at)| at.ends_with('Z')
+            && !op.contains(recovery.as_str())
+            && !outcome.contains(recovery.as_str())
+            && !at.contains(recovery.as_str())));
+        assert!(audit_rows
+            .iter()
+            .any(|(op, outcome, _)| op == "schema_migration" && outcome == "failure"));
+    }
+
+    #[test]
+    fn upgrade_uses_default_backup_directory_and_skips_damaged_audit_writes() {
+        struct KeyGuard(PathBuf);
+        impl Drop for KeyGuard {
+            fn drop(&mut self) {
+                keys::remove(&self.0);
+            }
+        }
+
+        // Exercises safety_backup_target: None (default_backup_directory()).
+        let base = Scratch::new();
+        let db_dir = base.path().join("database");
+        let _key_guard = KeyGuard(db_dir.clone());
+        let mut db = Database::acquire(&db_dir).unwrap();
+        db.initialize().unwrap();
+        let recovery = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let Status::Ready { database_id, .. } = db.status() else {
+            panic!("not ready");
+        };
+        let default_backups = db.default_backup_directory();
+        drop(db);
+
+        let v2_steps = [
+            migrations::V1_SCHEMA_SQL,
+            "CREATE TABLE default_dir_probe (id INTEGER PRIMARY KEY);",
+        ];
+        let v2_objects = [
+            migrations::SCHEMA_OBJECTS[0],
+            migrations::SCHEMA_OBJECTS[1],
+            migrations::SCHEMA_OBJECTS[2],
+            migrations::SCHEMA_OBJECTS[3],
+            (
+                "default_dir_probe",
+                "table",
+                "CREATE TABLE default_dir_probe (id INTEGER PRIMARY KEY)",
+            ),
+        ];
+        let v2_plan = migrations::MigrationPlan {
+            target_version: 2,
+            min_supported_version: 1,
+            steps: &v2_steps,
+            objects: &v2_objects,
+            audit_objects: &migrations::AUDIT_SCHEMA_OBJECTS,
+        };
+
+        let mut db = Database::acquire(&db_dir).unwrap();
+        db.open_with_key_store_and_plan(keys::load, &v2_plan, None)
+            .unwrap();
+        assert_eq!(schema(db.connection.as_ref().unwrap()).unwrap(), 2);
+        drop(db);
+
+        let entries: Vec<PathBuf> = fs::read_dir(&default_backups)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let verified = backup::verify_archive_file(
+            &entries[0],
+            recovery.as_bytes(),
+            &db_dir,
+            Some(&database_id),
+        )
+        .unwrap();
+        assert_eq!(verified.kind, backup::BackupKind::Safety);
+        assert_eq!(verified.schema_version, 1);
+
+        // Damaged pre-upgrade audit schema (missing trigger) must not panic or write audit rows.
+        let damaged_scratch = Scratch::new();
+        let damaged_path = damaged_scratch.path();
+        let bad_target = damaged_scratch.path().join("not-a-directory");
+        fs::write(&bad_target, b"synthetic blocker").unwrap();
+        let mut db = Database::acquire(&damaged_path).unwrap();
+        db.initialize().unwrap();
+        db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let conn = db.connection.as_ref().unwrap();
+        conn.execute_batch("DROP TRIGGER audit_no_delete").unwrap();
+        let audit_count_before: u32 = conn
+            .query_row("SELECT count(*) FROM audit_events", [], |row| row.get(0))
+            .unwrap();
+        drop(db);
+
+        let mut db = Database::acquire(&damaged_path).unwrap();
+        assert_eq!(
+            db.open_with_key_store_and_plan(keys::load, &v2_plan, Some(&bad_target)),
+            Err(Failure::BackupTargetUnavailable)
+        );
+        assert!(db.connection.is_none());
+        drop(db);
+
+        let key = keys::load(&damaged_path).unwrap();
+        let raw_conn = connect(&damaged_path.join(DATABASE), &key).unwrap();
+        let audit_count_after: u32 = raw_conn
+            .query_row("SELECT count(*) FROM audit_events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(audit_count_after, audit_count_before);
     }
 
     #[test]
