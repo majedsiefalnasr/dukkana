@@ -46,6 +46,8 @@ const resources = {
         confirm: 'تأكيد الحفظ',
         schema: 'إصدار بنية البيانات',
         retry: 'إعادة التحقق',
+        recoveryGuidance:
+          'لم تتم إعادة تهيئة قاعدة البيانات تلقائياً ولن يُسمح بالوصول الجزئي. أعد التحقق بعد معالجة السبب أو استخدم نسخة الأمان أو النسخة الاحتياطية عند توفر الاستعادة.',
         lossRisk:
           'احفظ المفتاح في مكان آمن خارج هذا الجهاز. فقدان الوصول إلى مفتاح الجهاز ومفتاح استعادة البيانات معاً قد يجعل الاستعادة مستحيلة.',
         trust:
@@ -60,8 +62,10 @@ const resources = {
           database_missing: 'ملف قاعدة البيانات مفقود. يلزم الاستعادة.',
           database_invalid: 'تعذر فتح قاعدة البيانات المحمية. تحقق من المفتاح والملف أو استعد نسخة احتياطية.',
           encryption_unavailable: 'محرك التشفير غير متاح. تحقق من تثبيت التطبيق.',
-          schema_unsupported: 'إصدار بنية البيانات غير مدعوم. تحقق من إصدار دكانة.',
-          migration_failed: 'توقف تحديث بنية البيانات. يلزم التحقق أو الاستعادة.',
+          schema_unsupported:
+            'إصدار بنية البيانات غير مدعوم. لم يتم تعديل قاعدة البيانات أو تخفيض إصدارها. تحقق من إصدار دكانة أو استعد نسخة احتياطية متوافقة.',
+          migration_failed:
+            'توقف تحديث بنية البيانات وأُوقف الوصول العادي. بقيت البيانات السابقة ونسخة الأمان سليمة؛ يلزم التحقق أو الاستعادة.',
           operation_failed: 'تعذر إكمال العملية. أعد التحقق.',
           recovery_helper_unavailable:
             'أداة إنشاء مفتاح الاستعادة المعتمدة غير متاحة. تحقق من تثبيت دكانة ثم أعد المحاولة.',
@@ -168,6 +172,8 @@ const resources = {
         confirm: 'Confirm saved key',
         schema: 'Schema version',
         retry: 'Check again',
+        recoveryGuidance:
+          'The database was not reinitialized and partial access is blocked. Check again after resolving the issue, or use a Safety or manual Backup once Restore is available.',
         lossRisk:
           'Keep the key securely outside this device. Losing both device key access and the Data Recovery Key may make recovery impossible.',
         trust:
@@ -182,8 +188,10 @@ const resources = {
           database_missing: 'The database file is missing. Recovery is required.',
           database_invalid: 'Cannot open the protected database. Check the key and file or recover from a backup.',
           encryption_unavailable: 'Encryption engine unavailable. Check the application installation.',
-          schema_unsupported: 'Unsupported database schema. Check the Dukkana version.',
-          migration_failed: 'Schema migration stopped. Verification or recovery is required.',
+          schema_unsupported:
+            'Unsupported database schema. The database was not modified or downgraded. Check the Dukkana version or restore a compatible Backup.',
+          migration_failed:
+            'Schema migration stopped and normal access is paused. Previous data and the Safety Backup were preserved; verification or recovery is required.',
           operation_failed: 'The operation failed. Check again.',
           recovery_helper_unavailable:
             'The verified recovery-key helper is unavailable. Check the Dukkana installation and retry.',

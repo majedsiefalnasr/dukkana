@@ -69,4 +69,25 @@ describe('database setup view', () => {
     expect(error).toContain(i18n.t('database.errors.key_denied'));
     expect(error).not.toContain(syntheticKey);
   });
+  it.each(['ar', 'en'] as const)(
+    'renders upgrade failure and unsupported schema guidance without partial readiness in %s',
+    async (locale) => {
+      await i18n.changeLanguage(locale);
+      for (const reason of [
+        'migration_failed',
+        'schema_unsupported',
+        'backup_target_unavailable',
+        'backup_target_full',
+        'backup_too_large',
+        'backup_verification_failed',
+      ] as const) {
+        const html = render(locale, { state: 'recovery_required', reason }, syntheticKey);
+        expect(html).toContain(`dir="${getDirection(locale)}"`);
+        expect(html).toContain(i18n.t(`database.errors.${reason}`));
+        expect(html).toContain(i18n.t('database.recoveryGuidance'));
+        expect(html).not.toContain('data-state="ready"');
+        expect(html).not.toContain(syntheticKey);
+      }
+    },
+  );
 });
