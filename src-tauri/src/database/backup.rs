@@ -1125,7 +1125,9 @@ fn create_inner(
         .map_err(|_| Failure::DatabaseInvalid)?;
     recovery::verify_binding(&recovery_identity, &recovery_recipient)?;
 
-    // Backups of one `Database` never overlap, so any partial file of ours here is abandoned.
+    // Backups of one `Database` never overlap, so this installation has no partial file in progress.
+    // Known limitation: a restored copy on another installation has the same tag, so sharing this
+    // folder with it can remove its in-progress partial file (docs/m1-closeout.md).
     remove_abandoned_partials(&canonical_target, &database_id);
 
     let created_at = utc_now(db)?;
