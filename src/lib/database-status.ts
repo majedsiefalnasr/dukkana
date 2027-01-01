@@ -89,6 +89,17 @@ export async function loadRecoveryKey(): Promise<string | null> {
   }
 }
 
+export type RecoveryKeyRedisplay = 'verification_unavailable' | 'failed';
+// M1 has no approved OS verification, so no native reply is ever treated as a key here.
+export async function requestRecoveryKeyRedisplay(): Promise<RecoveryKeyRedisplay> {
+  try {
+    const value: unknown = isTauri() ? await invoke('database_recovery_key_redisplay') : null;
+    return value === 'verification_unavailable' ? value : 'failed';
+  } catch {
+    return 'failed';
+  }
+}
+
 // Ignore a native reply after a setup view has been hidden, replaced or unmounted.
 export async function applyCurrentDatabaseReply<T>(
   request: { current: number },

@@ -46,10 +46,20 @@ const resources = {
         confirm: 'تأكيد الحفظ',
         schema: 'إصدار بنية البيانات',
         retry: 'إعادة التحقق',
+        recoveryGuidance:
+          'لم تتم إعادة تهيئة قاعدة البيانات تلقائياً ولن يُسمح بالوصول الجزئي. أعد التحقق بعد معالجة السبب أو استخدم نسخة الأمان أو النسخة الاحتياطية عند توفر الاستعادة.',
         lossRisk:
           'احفظ المفتاح في مكان آمن خارج هذا الجهاز. فقدان الوصول إلى مفتاح الجهاز ومفتاح استعادة البيانات معاً قد يجعل الاستعادة مستحيلة.',
         trust:
-          'التشفير يحمي البيانات المخزنة. لا يحميها من اختراق نظام التشغيل أثناء تشغيله أو من أشخاص يستخدمون حساب النظام نفسه أو من هجمات الشبكة.',
+          'التشفير يحمي البيانات المخزنة. لا يحميها من اختراق نظام التشغيل أثناء تشغيله أو من أشخاص يستخدمون حساب النظام نفسه أو من هجمات الشبكة. حساب نظام التشغيل هو حد الثقة حالياً، ولا تتحقق دكانة من هوية صاحب المتجر قبل إصدار لاحق.',
+        oldBackups:
+          'تبقى كل نسخة احتياطية قابلة للاستعادة بمفتاح استعادة البيانات الخاص بها، فاحتفظ بالمفاتيح القديمة. لا يتوفر في هذا الإصدار تبديل المفاتيح أو إلغاؤها.',
+        lostKey: 'فقدت مفتاح استعادة البيانات؟',
+        redisplay: {
+          verification_unavailable:
+            'لا يمكن عرض المفتاح مرة أخرى في هذا الإصدار لأن التحقق الموثوق من المستخدم عبر نظام التشغيل غير متاح، وقد أُجّل إلى إصدار لاحق. ما زالت قاعدة البيانات تعمل على هذا الجهاز. احتفظ بالجهاز وبيانات دكانة وحساب النظام كما هي، وابحث عن المفتاح المحفوظ. بدون المفتاح قد يتعذر استعادة البيانات إذا تعطل هذا الجهاز.',
+          failed: 'تعذر إكمال الطلب ولم يُعرض المفتاح. أعد المحاولة، وإذا تكرر الخطأ فأعد تشغيل دكانة.',
+        },
         errors: {
           storage_unavailable: 'تحقق من الوصول إلى مجلد بيانات التطبيق.',
           already_owned: 'قاعدة البيانات مستخدمة في نسخة أخرى من دكانة. أغلقها ثم أعد المحاولة.',
@@ -60,8 +70,10 @@ const resources = {
           database_missing: 'ملف قاعدة البيانات مفقود. يلزم الاستعادة.',
           database_invalid: 'تعذر فتح قاعدة البيانات المحمية. تحقق من المفتاح والملف أو استعد نسخة احتياطية.',
           encryption_unavailable: 'محرك التشفير غير متاح. تحقق من تثبيت التطبيق.',
-          schema_unsupported: 'إصدار بنية البيانات غير مدعوم. تحقق من إصدار دكانة.',
-          migration_failed: 'توقف تحديث بنية البيانات. يلزم التحقق أو الاستعادة.',
+          schema_unsupported:
+            'إصدار بنية البيانات غير مدعوم. لم يتم تعديل قاعدة البيانات أو تخفيض إصدارها. تحقق من إصدار دكانة أو استعد نسخة احتياطية متوافقة.',
+          migration_failed:
+            'توقف تحديث بنية البيانات وأُوقف الوصول العادي. بقيت البيانات السابقة ونسخة الأمان سليمة؛ يلزم التحقق أو الاستعادة.',
           operation_failed: 'تعذر إكمال العملية. أعد التحقق.',
           recovery_helper_unavailable:
             'أداة إنشاء مفتاح الاستعادة المعتمدة غير متاحة. تحقق من تثبيت دكانة ثم أعد المحاولة.',
@@ -187,10 +199,21 @@ const resources = {
         confirm: 'Confirm saved key',
         schema: 'Schema version',
         retry: 'Check again',
+        recoveryGuidance:
+          'The database was not reinitialized and partial access is blocked. Check again after resolving the issue, or use a Safety or manual Backup once Restore is available.',
         lossRisk:
           'Keep the key securely outside this device. Losing both device key access and the Data Recovery Key may make recovery impossible.',
         trust:
-          'Encryption protects stored data. It does not protect against a compromised running operating system, other people using the same OS account, or network attacks.',
+          'Encryption protects stored data. It does not protect against a compromised running operating system, other people using the same OS account, or network attacks. The OS account is the trust boundary for now; Dukkana does not verify the shop owner until a later version.',
+        oldBackups:
+          'Each Backup remains recoverable with its own Data Recovery Key, so keep older keys. Key rotation and revocation are not available in this version.',
+        lostKey: 'Lost your Data Recovery Key?',
+        redisplay: {
+          verification_unavailable:
+            'This version cannot show the key again because trustworthy operating system user verification is not available; it is deferred to a later version. The database still works on this device. Keep this device, its Dukkana data and the OS account intact, and look for your saved key. Without the key, recovery may be impossible if this device fails.',
+          failed:
+            'The request could not be completed and the key was not shown. Try again; if it keeps failing, restart Dukkana.',
+        },
         errors: {
           storage_unavailable: 'Check access to the application data directory.',
           already_owned: 'Another Dukkana instance owns the database. Close it and retry.',
@@ -201,8 +224,10 @@ const resources = {
           database_missing: 'The database file is missing. Recovery is required.',
           database_invalid: 'Cannot open the protected database. Check the key and file or recover from a backup.',
           encryption_unavailable: 'Encryption engine unavailable. Check the application installation.',
-          schema_unsupported: 'Unsupported database schema. Check the Dukkana version.',
-          migration_failed: 'Schema migration stopped. Verification or recovery is required.',
+          schema_unsupported:
+            'Unsupported database schema. The database was not modified or downgraded. Check the Dukkana version or restore a compatible Backup.',
+          migration_failed:
+            'Schema migration stopped and normal access is paused. Previous data and the Safety Backup were preserved; verification or recovery is required.',
           operation_failed: 'The operation failed. Check again.',
           recovery_helper_unavailable:
             'The verified recovery-key helper is unavailable. Check the Dukkana installation and retry.',

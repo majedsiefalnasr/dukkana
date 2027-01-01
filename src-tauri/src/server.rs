@@ -162,9 +162,21 @@ mod tests {
                 "{method} {path} with {headers:?} returned {response:?}"
             );
         }
-        assert!(request(port, "GET", "/shops")
-            .await
-            .starts_with("HTTP/1.1 404 Not Found"));
+        for path in [
+            "/shops",
+            "/recovery-key",
+            "/database_recovery_key",
+            "/database_recovery_key_redisplay",
+        ] {
+            for method in ["GET", "POST"] {
+                assert!(
+                    request(port, method, path)
+                        .await
+                        .starts_with("HTTP/1.1 404 Not Found"),
+                    "{method} {path}"
+                );
+            }
+        }
         assert!(request(port, "POST", "/health")
             .await
             .starts_with("HTTP/1.1 405 Method Not Allowed"));

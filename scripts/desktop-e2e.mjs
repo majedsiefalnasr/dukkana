@@ -347,7 +347,12 @@ async function exerciseDatabaseSetup() {
   await withApp(async (browser) => {
     await databaseState(browser, 'ready');
     assert.equal(await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id'), confirmedId);
+    await browser.$('[data-testid="recovery-key-redisplay"]').click();
+    await browser.$('[data-testid="recovery-key-redisplay-result"]').waitForDisplayed();
+    // A successful deferral removes the request button; a failed request keeps it for retry.
+    assert.equal(await browser.$('[data-testid="recovery-key-redisplay"]').isExisting(), false);
     assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
+    assert.equal(await browser.execute(() => document.body.textContent.includes('AGE-SECRET-KEY')), false);
   });
   console.log('Bundled helper setup, interrupted confirmation, and same-identity reopen passed');
   const file = join(database, 'protected.db');

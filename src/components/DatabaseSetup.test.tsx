@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DatabaseSetupView } from './DatabaseSetup';
 import i18n from '../lib/i18n';
 import { getDirection, type AppLocale } from '../lib/locale';
-import type { DatabaseStatus } from '../lib/database-status';
+import type { DatabaseStatus, RecoveryKeyRedisplay } from '../lib/database-status';
 
 const syntheticKey = 'AGE-SECRET-KEY-PQ-1' + 'Q'.repeat(58);
 function render(
@@ -12,6 +12,7 @@ function render(
   recoveryKey: string | null = null,
   saved = false,
   busy = false,
+  redisplay: RecoveryKeyRedisplay | null = null,
 ) {
   const noop = vi.fn();
   return renderToStaticMarkup(
@@ -21,12 +22,14 @@ function render(
         recoveryKey={recoveryKey}
         saved={saved}
         busy={busy}
+        redisplay={redisplay}
         onSaved={noop}
         onHide={noop}
         onReveal={noop}
         onInitialize={noop}
         onConfirm={noop}
         onRetry={noop}
+        onRequestRedisplay={noop}
       />
     </div>,
   );
@@ -50,6 +53,23 @@ describe('database setup view', () => {
     const confirmed = render(locale, { state: 'confirmation_required' }, syntheticKey, true);
     expect(confirmed).not.toMatch(/<button[^>]* disabled=""/);
   });
+  it.each(['ar', 'en'] as const)('explains deferred key re-display without a secret in %s', async (locale) => {
+    await i18n.changeLanguage(locale);
+    const status: DatabaseStatus = { state: 'ready', databaseId: 'd'.repeat(64), schemaVersion: 1 };
+    const ready = render(locale, status, syntheticKey);
+    expect(ready).toContain(`dir="${getDirection(locale)}"`);
+    expect(ready).toContain(i18n.t('database.trust'));
+    expect(ready).toContain(i18n.t('database.oldBackups'));
+    expect(ready).toContain(i18n.t('database.lostKey'));
+    expect(ready).not.toContain('role="alert"');
+    const deferred = render(locale, status, syntheticKey, false, false, 'verification_unavailable');
+    expect(deferred).toContain(i18n.t('database.redisplay.verification_unavailable'));
+    expect(deferred).not.toContain('<button');
+    const failed = render(locale, status, syntheticKey, false, false, 'failed');
+    expect(failed).toContain(i18n.t('database.redisplay.failed'));
+    expect(failed).toContain('recovery-key-redisplay"');
+    for (const html of [ready, deferred, failed]) expect(html).not.toContain(syntheticKey);
+  });
   it('shows progress without a reveal action or stale alert', async () => {
     await i18n.changeLanguage('en');
     const confirming = render('en', { state: 'confirmation_required' }, syntheticKey, true, true);
@@ -69,4 +89,25 @@ describe('database setup view', () => {
     expect(error).toContain(i18n.t('database.errors.key_denied'));
     expect(error).not.toContain(syntheticKey);
   });
+  it.each(['ar', 'en'] as const)(
+    'renders upgrade failure and unsupported schema guidance without partial readiness in %s',
+    async (locale) => {
+      await i18n.changeLanguage(locale);
+      for (const reason of [
+        'migration_failed',
+        'schema_unsupported',
+        'backup_target_unavailable',
+        'backup_target_full',
+        'backup_too_large',
+        'backup_verification_failed',
+      ] as const) {
+        const html = render(locale, { state: 'recovery_required', reason }, syntheticKey);
+        expect(html).toContain(`dir="${getDirection(locale)}"`);
+        expect(html).toContain(i18n.t(`database.errors.${reason}`));
+        expect(html).toContain(i18n.t('database.recoveryGuidance'));
+        expect(html).not.toContain('data-state="ready"');
+        expect(html).not.toContain(syntheticKey);
+      }
+    },
+  );
 });
