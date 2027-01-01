@@ -1,0 +1,55 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { DatabaseSetupView } from './DatabaseSetup';
+import i18n from '../lib/i18n';
+import { getDirection, type AppLocale } from '../lib/locale';
+import type { DatabaseStatus } from '../lib/database-status';
+
+const syntheticKey = 'c'.repeat(64);
+function render(locale: AppLocale, status: DatabaseStatus, recoveryKey: string | null = null, saved = false) {
+  const noop = vi.fn();
+  return renderToStaticMarkup(
+    <div dir={getDirection(locale)}>
+      <DatabaseSetupView
+        status={status}
+        recoveryKey={recoveryKey}
+        saved={saved}
+        busy={false}
+        onSaved={noop}
+        onReveal={noop}
+        onInitialize={noop}
+        onConfirm={noop}
+        onRetry={noop}
+      />
+    </div>,
+  );
+}
+
+describe('database setup view', () => {
+  it.each(['ar', 'en'] as const)('renders setup and loss/trust boundaries in %s', async (locale) => {
+    await i18n.changeLanguage(locale);
+    const fresh = render(locale, { state: 'setup_required' });
+    expect(fresh).toContain(`dir="${getDirection(locale)}"`);
+    expect(fresh).toContain(i18n.t('database.restorePending'));
+    const pending = render(locale, { state: 'confirmation_required' });
+    expect(pending).toContain(i18n.t('database.lossRisk'));
+    expect(pending).toContain(i18n.t('database.trust'));
+    expect(pending).toContain(i18n.t('database.showKey'));
+    expect(pending).not.toContain(syntheticKey);
+    const revealed = render(locale, { state: 'confirmation_required' }, syntheticKey);
+    expect(revealed).toContain(syntheticKey);
+    expect(revealed).toContain('dir="ltr"');
+    expect(revealed).toMatch(/<button[^>]* disabled=""/);
+    const confirmed = render(locale, { state: 'confirmation_required' }, syntheticKey, true);
+    expect(confirmed).not.toMatch(/<button[^>]* disabled=""/);
+  });
+  it.each(['ar', 'en'] as const)('never renders a stale secret in ready and recovery states in %s', async (locale) => {
+    await i18n.changeLanguage(locale);
+    const ready = render(locale, { state: 'ready', databaseId: 'd'.repeat(64), schemaVersion: 1 }, syntheticKey);
+    expect(ready).toContain(i18n.t('database.ready'));
+    expect(ready).not.toContain(syntheticKey);
+    const error = render(locale, { state: 'recovery_required', reason: 'key_denied' }, syntheticKey);
+    expect(error).toContain(i18n.t('database.errors.key_denied'));
+    expect(error).not.toContain(syntheticKey);
+  });
+});

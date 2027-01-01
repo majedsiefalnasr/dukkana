@@ -1,10 +1,82 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod database;
 mod measure;
 mod server;
 
 use std::{sync::Mutex, time::Instant};
 use tauri::Manager;
+
+type LocalDatabase = Mutex<Option<database::Database>>;
+
+async fn database_operation<T: Send + 'static>(
+    app: tauri::AppHandle,
+    operation: impl FnOnce(&mut database::Database) -> Result<T, database::Failure> + Send + 'static,
+) -> Result<T, database::Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<LocalDatabase>();
+        let mut database = state
+            .lock()
+            .map_err(|_| database::Failure::OperationFailed)?;
+        if database.is_none() {
+            let directory = app
+                .path()
+                .app_data_dir()
+                .map_err(|_| database::Failure::StorageUnavailable)?
+                .join("database");
+            *database = Some(database::Database::acquire(&directory)?);
+        }
+        operation(
+            database
+                .as_mut()
+                .ok_or(database::Failure::OperationFailed)?,
+        )
+    })
+    .await
+    .map_err(|_| database::Failure::OperationFailed)?
+}
+
+#[tauri::command]
+async fn database_status(app: tauri::AppHandle) -> database::Status {
+    database_operation(app, |db| Ok(db.status()))
+        .await
+        .unwrap_or_else(|reason| database::Status::RecoveryRequired { reason })
+}
+
+#[tauri::command]
+async fn database_initialize(app: tauri::AppHandle) -> database::Status {
+    database_operation(app, |db| {
+        db.initialize()?;
+        Ok(db.status())
+    })
+    .await
+    .unwrap_or_else(|reason| database::Status::RecoveryRequired { reason })
+}
+
+struct SetupRecoveryKey(zeroize::Zeroizing<String>);
+
+impl serde::Serialize for SetupRecoveryKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0.as_str())
+    }
+}
+
+#[tauri::command]
+async fn database_recovery_key(
+    app: tauri::AppHandle,
+) -> Result<SetupRecoveryKey, database::Failure> {
+    database_operation(app, |db| db.recovery_key().map(SetupRecoveryKey)).await
+}
+
+#[tauri::command]
+async fn database_confirm(app: tauri::AppHandle, saved: bool) -> database::Status {
+    database_operation(app, move |db| {
+        db.confirm(saved)?;
+        Ok(db.status())
+    })
+    .await
+    .unwrap_or_else(|reason| database::Status::RecoveryRequired { reason })
+}
 
 type EmbeddedServer = Mutex<Option<server::Server>>;
 
@@ -85,9 +157,14 @@ fn main() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .manage(measure::Measurement::new(started, options))
         .manage(EmbeddedServer::new(None))
+        .manage(LocalDatabase::new(None))
         .invoke_handler(tauri::generate_handler![
             shell_ready,
             server_status,
+            database_status,
+            database_initialize,
+            database_recovery_key,
+            database_confirm,
             measure::measure_requested,
             measure::measure_ready,
             measure::measure_idle_memory,
