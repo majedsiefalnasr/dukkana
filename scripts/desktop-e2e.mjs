@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, readFile, unlink, rmdir, rm, realpath, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, rmdir, rm, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -362,11 +362,24 @@ async function exerciseDatabaseSetup() {
     await browser.$('[data-testid="backup-create"]').click();
     await browser.$('[data-testid="backup-created"] span').waitForDisplayed({ timeout: 45000 });
     snapshot = join(backups, await browser.$('[data-testid="backup-created"] span').getText());
+    const automaticArchivePattern = /^dukkana-backup-automatic-\d{8}T\d{6}Z-[a-f0-9]{8}\.age$/;
+    await browser.waitUntil(
+      async () => (await browser.$('[data-testid="backup-automatic-retention"]').getText()) === '0 / 7',
+      { timeout: 15000 },
+    );
+    assert.equal(await browser.$('[data-testid="backup-automatic-schedule"]').getText(), 'Due now');
+    assert.equal(await browser.$('[data-testid="backup-automatic-last-success"]').getText(), 'None yet');
     const automaticTarget = join(backups, 'scheduled');
     await mkdir(automaticTarget);
     await browser.$('[data-testid="backup-target-input"]').setValue(automaticTarget);
     await browser.$('[data-testid="backup-inspect"]').click();
-    await browser.$('[data-testid="backup-same-disk-warning"]').waitForDisplayed();
+    await browser.waitUntil(
+      async () =>
+        (await browser.$('[data-testid="backup-panel"]').getAttribute('aria-busy')) === 'false' &&
+        (await browser.$('[data-testid="backup-same-disk-warning"]').isDisplayed()),
+      { timeout: 15000 },
+    );
+    assert.equal(await browser.$('[data-testid="backup-target-not-writable"]').isExisting(), false);
     await browser.$('[data-testid="backup-automatic-save-target"]').click();
     await browser.waitUntil(
       async () =>
@@ -377,6 +390,7 @@ async function exerciseDatabaseSetup() {
       await browser.$('[data-testid="backup-automatic-notice"]').getText(),
       'Automatic Backup destination updated.',
     );
+    assert.deepEqual(await readdir(automaticTarget), []);
     await browser.$('[data-testid="backup-automatic-run"]').click();
     await browser.waitUntil(
       async () =>
@@ -384,15 +398,36 @@ async function exerciseDatabaseSetup() {
         (await browser.$('[data-testid="backup-automatic-schedule"]').getText()) === 'Completed today',
       { timeout: 45000 },
     );
-    assert.match(await browser.$('[data-testid="backup-automatic-retention"]').getText(), /\d+\s*\/\s*7/);
+    assert.equal(await browser.$('[data-testid="backup-automatic-retention"]').getText(), '1 / 7');
     assert.notEqual(await browser.$('[data-testid="backup-automatic-last-success"]').getText(), 'None yet');
     assert.equal(await browser.$('[data-testid="backup-automatic-last-failure"]').isExisting(), false);
+    const createdAutomatic = (await readdir(automaticTarget)).filter((name) => automaticArchivePattern.test(name));
+    assert.equal(createdAutomatic.length, 1, 'Expected one automatic Backup archive in custom target');
+    assert((await stat(join(automaticTarget, createdAutomatic[0]))).size > 0, 'Automatic Backup archive is empty');
+    await browser.$('[data-testid="backup-automatic-run"]').click();
+    await browser.waitUntil(
+      async () =>
+        (await browser.$('[data-testid="backup-panel"]').getAttribute('aria-busy')) === 'false' &&
+        (await browser.$('[data-testid="backup-automatic-notice"]').isExisting()),
+      { timeout: 45000 },
+    );
+    assert.equal(await browser.$('[data-testid="backup-automatic-notice"]').getText(), 'Completed today');
+    assert.equal(await browser.$('[data-testid="backup-automatic-retention"]').getText(), '1 / 7');
+    assert.deepEqual(
+      (await readdir(automaticTarget)).filter((name) => automaticArchivePattern.test(name)),
+      createdAutomatic,
+    );
     await browser.$('[data-testid="backup-automatic-reset-target"]').click();
     await browser.waitUntil(
       async () =>
         (await browser.$('[data-testid="backup-panel"]').getAttribute('aria-busy')) === 'false' &&
         !(await browser.$('[data-testid="backup-automatic-reset-target"]').isExisting()) &&
         (await browser.$('[data-testid="backup-automatic-target"] span').getText()).endsWith('backups'),
+    );
+    assert.deepEqual(
+      (await readdir(backups)).filter((name) => automaticArchivePattern.test(name)),
+      [],
+      'Default backup folder must not contain an automatic archive from the custom-target run',
     );
     await browser.$('[data-testid="restore-open"]').click();
     assert.equal(await browser.$('[data-testid="restore-submit"]').isEnabled(), false);
