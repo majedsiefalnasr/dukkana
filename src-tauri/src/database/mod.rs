@@ -22,7 +22,7 @@ use rusqlite::{config::DbConfig, Connection, OpenFlags};
 use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -54,6 +54,9 @@ const STALE_FILES: [&str; 8] = [
 ];
 /// DPAPI keeps the operating key beside the database; elsewhere these never exist.
 const WINDOWS_KEY_FILES: [&str; 2] = ["protected-key.blob", "protected-key.pending"];
+/// Failures the Audit Log cannot record because the database is not open (story 68).
+const DIAGNOSTICS_FILE: &str = "diagnostics.log";
+const MAX_DIAGNOSTICS_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -372,12 +375,47 @@ fn schema(db: &Connection) -> Result<u32> {
         .map_err(|_| Failure::SchemaUnsupported)
 }
 
-fn log_diagnostic(event: &str, reason: Failure, schema_version: Option<u32>) {
-    if let Some(version) = schema_version {
-        eprintln!("database event={event} reason={reason:?} schema_version={version}");
-    } else {
-        eprintln!("database event={event} reason={reason:?}");
+/// Reports a failure on stderr and in `DIAGNOSTICS_FILE`, because release builds on Windows have
+/// no console. Only fixed event names and failure codes are accepted, never paths, keys, SQL or
+/// error text. Best effort: a logging failure must not change the outcome of the operation.
+fn log_diagnostic(
+    directory: &Path,
+    event: &'static str,
+    reason: Failure,
+    schema_version: Option<u32>,
+) {
+    let version = schema_version.map_or(String::new(), |value| format!(" schema_version={value}"));
+    let entry = format!("event={event} reason={reason:?}{version}\n");
+    let _ = std::io::stderr().write_all(format!("database {entry}").as_bytes());
+    let now = Connection::open_in_memory()
+        .map_err(|_| Failure::OperationFailed)
+        .and_then(|clock| backup::utc_now(&clock))
+        .unwrap_or_else(|_| "unknown-time".to_owned());
+    let _ = append_diagnostic(&directory.join(DIAGNOSTICS_FILE), &format!("{now} {entry}"));
+}
+
+/// Appends one entry, first dropping the earlier ones when the size limit would be exceeded.
+fn append_diagnostic(path: &Path, entry: &str) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.is_file() || backup::is_link(&metadata) => {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => (),
     }
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    if file.metadata()?.len() + entry.len() as u64 > MAX_DIAGNOSTICS_BYTES {
+        file.set_len(0)?;
+    }
+    file.seek(SeekFrom::End(0))?;
+    file.write_all(entry.as_bytes())
 }
 
 fn valid_identity(value: &str) -> bool {
@@ -460,16 +498,21 @@ impl Database {
         safety_backup_target: Option<&Path>,
     ) -> Result<()> {
         let path = self.directory.join(DATABASE);
-        verify_file(&path)?;
-        let key = load(&self.directory)?;
-        let mut db = connect(&path, &key)?;
-        let current_version = schema(&db)?;
+        let log = |event| {
+            let directory = &self.directory;
+            move |&reason: &Failure| log_diagnostic(directory, event, reason, None)
+        };
+        verify_file(&path).inspect_err(log("database_file"))?;
+        let key = load(&self.directory).inspect_err(log("key_load"))?;
+        let mut db = connect(&path, &key).inspect_err(log("database_connect"))?;
+        let current_version = schema(&db).inspect_err(log("schema_read"))?;
         // Reject unsupported newer or too-old schemas before configuring WAL or writing anything.
         if current_version == 0
             || current_version < plan.min_supported_version
             || current_version > plan.target_version
         {
             log_diagnostic(
+                &self.directory,
                 "schema_rejected",
                 Failure::SchemaUnsupported,
                 Some(current_version),
@@ -477,7 +520,12 @@ impl Database {
             return Err(Failure::SchemaUnsupported);
         }
         quick_check(&db).inspect_err(|&reason| {
-            log_diagnostic("database_open", reason, Some(current_version));
+            log_diagnostic(
+                &self.directory,
+                "database_open",
+                reason,
+                Some(current_version),
+            );
         })?;
         if current_version < plan.target_version {
             self.upgrade_connection(&mut db, current_version, plan, safety_backup_target)?;
@@ -486,7 +534,12 @@ impl Database {
             if migrations::audit_schema_valid_for(&db, plan.audit_objects) {
                 let _ = audit(&db, "database_open", "failure");
             }
-            log_diagnostic("schema_validation", reason, Some(plan.target_version));
+            log_diagnostic(
+                &self.directory,
+                "schema_validation",
+                reason,
+                Some(plan.target_version),
+            );
             return Err(reason);
         }
         // Once the current audit schema and integrity are verified, failures can be recorded safely.
@@ -494,18 +547,33 @@ impl Database {
             .and_then(|_| Self::verify_recovery_binding(&db))
         {
             let _ = audit(&db, "database_open", "failure");
-            log_diagnostic("metadata_validation", reason, Some(plan.target_version));
+            log_diagnostic(
+                &self.directory,
+                "metadata_validation",
+                reason,
+                Some(plan.target_version),
+            );
             return Err(reason);
         }
         if let Err(reason) = configure(&db) {
             let _ = audit(&db, "database_open", "failure");
-            log_diagnostic("wal_configure", reason, Some(plan.target_version));
+            log_diagnostic(
+                &self.directory,
+                "wal_configure",
+                reason,
+                Some(plan.target_version),
+            );
             return Err(reason);
         }
         let recorded = record_open(&mut db);
         if let Err(reason) = recorded {
             let _ = audit(&db, "database_open", "failure");
-            log_diagnostic("audit_open", reason, Some(plan.target_version));
+            log_diagnostic(
+                &self.directory,
+                "audit_open",
+                reason,
+                Some(plan.target_version),
+            );
             return Err(reason);
         }
         db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)
@@ -528,7 +596,12 @@ impl Database {
             if audit_valid {
                 let _ = audit(db, "schema_migration", "failure");
             }
-            log_diagnostic("upgrade_preflight", reason, Some(current_version));
+            log_diagnostic(
+                &self.directory,
+                "upgrade_preflight",
+                reason,
+                Some(current_version),
+            );
             return Err(reason);
         }
         // A verified Safety Backup MUST succeed before any schema migration runs.
@@ -542,7 +615,12 @@ impl Database {
             if audit_valid {
                 let _ = audit(db, "schema_migration", "blocked");
             }
-            log_diagnostic("upgrade_backup_blocked", reason, Some(current_version));
+            log_diagnostic(
+                &self.directory,
+                "upgrade_backup_blocked",
+                reason,
+                Some(current_version),
+            );
             return Err(reason);
         }
         let result = migrations::run_upgrade(db, current_version, plan, |tx| {
@@ -555,7 +633,12 @@ impl Database {
             if migrations::audit_schema_valid_for(db, plan.audit_objects) {
                 let _ = audit(db, "schema_migration", "failure");
             }
-            log_diagnostic("upgrade_failed", reason, Some(current_version));
+            log_diagnostic(
+                &self.directory,
+                "upgrade_failed",
+                reason,
+                Some(current_version),
+            );
             return Err(reason);
         }
         Ok(())
@@ -628,18 +711,23 @@ impl Database {
 
     fn status_result(&mut self) -> Result<Status> {
         if self.connection.is_none() {
-            self.finish_pending_restore()?;
+            self.finish_pending_restore().inspect_err(|&reason| {
+                log_diagnostic(&self.directory, "pending_restore", reason, None);
+            })?;
             if exists(&self.directory.join(DATABASE))? {
                 self.open()?;
             } else if exists(&self.directory.join(STAGING))? {
                 self.initialize()?;
             } else {
-                check_orphaned_database(&self.directory)?;
-                return match keys::load(&self.directory) {
-                    Err(Failure::KeyMissing) => Ok(Status::SetupRequired),
-                    Ok(_) => Err(Failure::DatabaseMissing),
-                    Err(reason) => Err(reason),
-                };
+                return check_orphaned_database(&self.directory)
+                    .and_then(|()| match keys::load(&self.directory) {
+                        Err(Failure::KeyMissing) => Ok(Status::SetupRequired),
+                        Ok(_) => Err(Failure::DatabaseMissing),
+                        Err(reason) => Err(reason),
+                    })
+                    .inspect_err(|&reason| {
+                        log_diagnostic(&self.directory, "database_lookup", reason, None);
+                    });
             }
         }
         Self::connection_status(self.connection.as_ref().ok_or(Failure::DatabaseMissing)?)
@@ -718,9 +806,11 @@ impl Database {
     ) -> Result<Status> {
         let _guard = self.acquire_maintenance_guard()?;
         let result = self.restore_backup_inner(archive, identity, confirmed, safety_target);
-        if result.is_err() {
+        if let Err(reason) = &result {
             if let Some(db) = &self.connection {
                 let _ = audit(db, "restore", "failure");
+            } else {
+                log_diagnostic(&self.directory, "restore", *reason, None);
             }
         }
         result
@@ -823,7 +913,7 @@ impl Database {
                 }
                 self.preserve_unreadable(safety_target)
                     .inspect_err(|&failure| {
-                        log_diagnostic("restore_preservation", failure, None);
+                        log_diagnostic(&self.directory, "restore_preservation", failure, None);
                     })?;
                 let db = connect(&staged, &key)?;
                 audit(&db, "restore_preservation", "success")?;
@@ -900,6 +990,9 @@ impl Database {
 
     pub fn initialize(&mut self) -> Result<()> {
         self.initialize_with_recovery(recovery::generate)
+            .inspect_err(|&reason| {
+                log_diagnostic(&self.directory, "database_setup", reason, None);
+            })
     }
 
     fn initialize_with_recovery(
@@ -1519,6 +1612,143 @@ mod tests {
             }
         ));
         assert!(fs::read(path.join(DATABASE)).unwrap() == before);
+    }
+
+    fn diagnostics(directory: &Path) -> Vec<String> {
+        let text = fs::read_to_string(directory.join(DIAGNOSTICS_FILE)).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn failures_without_an_open_database_are_persisted_without_secrets() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let database = path.join(DATABASE);
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(matches!(db.status(), Status::SetupRequired));
+        db.initialize().unwrap();
+        let recovery = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        let Status::Ready { database_id, .. } = db.status() else {
+            panic!("not ready")
+        };
+        drop(db);
+        assert!(
+            !path.join(DIAGNOSTICS_FILE).exists(),
+            "logged without failure"
+        );
+        let key = keys::load(&path).unwrap();
+        let bytes = fs::read(&database).unwrap();
+
+        // Every failure that prevents an open, or happens without one, leaves one entry.
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(db.open_with_key_store(|_| Err(Failure::KeyDenied)).is_err());
+        assert!(db.open_with_key_store(|_| random_key()).is_err());
+        fs::write(&database, &bytes[..1000]).unwrap();
+        assert!(matches!(db.status(), Status::RecoveryRequired { .. }));
+        let invalid = path.join("synthetic-invalid.age");
+        fs::write(&invalid, b"not an archive").unwrap();
+        assert!(db
+            .restore_backup(&invalid, recovery.clone(), true, None)
+            .is_err());
+        fs::remove_file(&database).unwrap();
+        assert!(matches!(db.status(), Status::RecoveryRequired { .. }));
+        drop(db);
+
+        let raw = fs::read_to_string(path.join(DIAGNOSTICS_FILE)).unwrap();
+        let entries = diagnostics(&path);
+        let bodies: Vec<&str> = entries
+            .iter()
+            .map(|entry| {
+                let (at, body) = entry.split_once(' ').unwrap();
+                assert!(at.len() == 24 && at.ends_with('Z'), "{entry}");
+                body
+            })
+            .collect();
+        assert_eq!(
+            bodies,
+            [
+                "event=key_load reason=KeyDenied",
+                "event=database_connect reason=DatabaseInvalid",
+                "event=database_file reason=DatabaseInvalid",
+                "event=restore reason=BackupVerificationFailed",
+                "event=database_lookup reason=DatabaseMissing",
+            ]
+        );
+        for secret in [
+            recovery.as_str(),
+            &hex(key.as_slice()),
+            &database_id,
+            path.to_str().unwrap(),
+            "synthetic-invalid",
+        ] {
+            assert!(!raw.contains(secret));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = fs::metadata(path.join(DIAGNOSTICS_FILE)).unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        }
+
+        // The version is recorded once it is known.
+        fs::write(&database, &bytes).unwrap();
+        let conn = connect(&database, &key).unwrap();
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(conn);
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(matches!(db.status(), Status::RecoveryRequired { .. }));
+        assert!(diagnostics(&path).last().unwrap().ends_with(&format!(
+            " event=schema_rejected reason=SchemaUnsupported schema_version={}",
+            SCHEMA_VERSION + 1
+        )));
+    }
+
+    #[test]
+    fn diagnostics_stay_bounded_and_never_affect_setup_or_outcomes() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let log = path.join(DIAGNOSTICS_FILE);
+        fs::write(&log, vec![b'x'; MAX_DIAGNOSTICS_BYTES as usize]).unwrap();
+        log_diagnostic(&path, "synthetic", Failure::KeyMissing, None);
+        assert_eq!(diagnostics(&path).len(), 1, "earlier entries were kept");
+        for _ in 0..1500 {
+            append_diagnostic(&log, &format!("{}\n", "y".repeat(99))).unwrap();
+            assert!(fs::metadata(&log).unwrap().len() <= MAX_DIAGNOSTICS_BYTES);
+        }
+
+        // An existing log is not mistaken for shop data on first launch.
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(matches!(db.status(), Status::SetupRequired));
+
+        // A log that cannot be written leaves the reported failure unchanged.
+        fs::remove_file(&log).unwrap();
+        fs::create_dir(&log).unwrap();
+        db.initialize().unwrap();
+        drop(db);
+        keys::remove(&path);
+        let mut db = Database::acquire(&path).unwrap();
+        let missing_key = |db: &mut Database| {
+            matches!(
+                db.status(),
+                Status::RecoveryRequired {
+                    reason: Failure::KeyMissing
+                }
+            )
+        };
+        assert!(missing_key(&mut db));
+        assert!(fs::read_dir(&log).unwrap().next().is_none());
+
+        #[cfg(unix)]
+        {
+            fs::remove_dir(&log).unwrap();
+            let outside = path.join("synthetic-outside");
+            fs::write(&outside, b"untouched").unwrap();
+            std::os::unix::fs::symlink(&outside, &log).unwrap();
+            assert!(missing_key(&mut db));
+            assert_eq!(fs::read(&outside).unwrap(), b"untouched");
+        }
     }
 
     #[test]

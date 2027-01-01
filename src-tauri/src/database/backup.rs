@@ -450,7 +450,7 @@ fn ensure_default_target(default_target: &Path) -> Result<PathBuf> {
         .map_err(|_| Failure::BackupTargetUnavailable)
 }
 
-fn utc_now(db: &Connection) -> Result<String> {
+pub(super) fn utc_now(db: &Connection) -> Result<String> {
     db.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
         row.get::<_, String>(0)
     })
