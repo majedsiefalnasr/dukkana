@@ -1,4 +1,5 @@
 //! Local database ownership and setup lifecycle. Only IPC setup explicitly returns a recovery key.
+pub mod backup;
 mod keys;
 mod recovery;
 pub use recovery::set_resource_directory;
@@ -35,6 +36,10 @@ pub enum Failure {
     MigrationFailed,
     OperationFailed,
     RecoveryHelperUnavailable,
+    BackupTargetUnavailable,
+    BackupTargetFull,
+    BackupTooLarge,
+    BackupVerificationFailed,
 }
 
 #[derive(Clone, Serialize)]
@@ -699,6 +704,66 @@ impl Database {
         .map_err(|_| Failure::OperationFailed)?;
         audit(&tx, "recovery_key_confirmation", "success")?;
         tx.commit().map_err(|_| Failure::OperationFailed)
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    pub fn default_backup_directory(&self) -> PathBuf {
+        self.directory
+            .parent()
+            .unwrap_or(&self.directory)
+            .join("backups")
+    }
+
+    pub fn backup_status(&mut self, default_target: &Path) -> Result<backup::BackupStatus> {
+        if !matches!(self.status_result()?, Status::Ready { .. }) {
+            return Err(Failure::OperationFailed);
+        }
+        let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
+        backup::read_status(db, &self.directory, default_target)
+    }
+
+    /// `None` selects the default local folder. Resolution failures are audited like any other.
+    pub fn create_backup(
+        &mut self,
+        target: Option<&Path>,
+        kind: backup::BackupKind,
+        mut on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<backup::BackupRecord> {
+        if !matches!(self.status_result()?, Status::Ready { .. }) {
+            return Err(Failure::OperationFailed);
+        }
+        let default_target = self.default_backup_directory();
+        let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
+        let result = match target {
+            Some(path) => Ok(path.to_path_buf()),
+            None => backup::resolve_target(&self.directory, &default_target, None)
+                .inspect_err(|_| on_progress(backup::BackupStage::Failed)),
+        }
+        .and_then(|target| backup::create(db, &self.directory, &target, kind, on_progress));
+        let outcome = if result.is_ok() { "success" } else { "failure" };
+        let _ = audit(db, kind.audit_operation(), outcome);
+        result
+    }
+
+    pub fn create_manual_backup(
+        &mut self,
+        target: Option<&Path>,
+        on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<backup::BackupRecord> {
+        self.create_backup(target, backup::BackupKind::Manual, on_progress)
+    }
+
+    // Shared Safety Backup seam for upcoming migration (#35) and Restore (#37) flows.
+    #[allow(dead_code)]
+    pub fn create_safety_backup(
+        &mut self,
+        target_dir: &Path,
+        on_progress: impl FnMut(backup::BackupStage),
+    ) -> Result<backup::BackupRecord> {
+        self.create_backup(Some(target_dir), backup::BackupKind::Safety, on_progress)
     }
 }
 
