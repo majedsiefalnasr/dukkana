@@ -362,7 +362,7 @@ async function exerciseDatabaseSetup() {
     await browser.$('[data-testid="backup-create"]').click();
     await browser.$('[data-testid="backup-created"] span').waitForDisplayed({ timeout: 45000 });
     snapshot = join(backups, await browser.$('[data-testid="backup-created"] span').getText());
-    const automaticArchivePattern = /^dukkana-backup-automatic-\d{8}T\d{6}Z-[a-f0-9]{8}\.age$/;
+    const automaticArchivePattern = /^dukkana-backup-automatic-\d{8}T\d{6}Z-[a-f0-9]{8}-[a-f0-9]{12}\.age$/;
     await browser.waitUntil(
       async () => (await browser.$('[data-testid="backup-automatic-retention"]').getText()) === '0 / 7',
       { timeout: 15000 },

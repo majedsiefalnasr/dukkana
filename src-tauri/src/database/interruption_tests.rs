@@ -141,7 +141,10 @@ fn damage(fixture: &Fixture, damage: Damage) {
     fs::write(directory.join("initializing.db-journal"), b"stale stage").unwrap();
 }
 
-/// Every file below the installation directory, except the ownership lock.
+/// Neither holds shop data: the ownership lock, and the log every failed open appends to.
+const UNCOMPARED: [&str; 2] = ["owner.lock", DIAGNOSTICS_FILE];
+
+/// Every file below the installation directory, except `UNCOMPARED`.
 fn files(directory: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut result = BTreeMap::new();
     for entry in fs::read_dir(directory).unwrap() {
@@ -151,7 +154,7 @@ fn files(directory: &Path) -> BTreeMap<String, Vec<u8>> {
             for (inner, bytes) in files(&path) {
                 result.insert(format!("{name}/{inner}"), bytes);
             }
-        } else if name != "owner.lock" {
+        } else if !UNCOMPARED.contains(&name.as_str()) {
             result.insert(name, fs::read(path).unwrap());
         }
     }
@@ -316,13 +319,13 @@ fn files_without_following(directory: &Path) -> BTreeMap<String, Option<Vec<u8>>
     fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.file_name().unwrap() != "owner.lock")
         .map(|path| {
             (
                 path.file_name().unwrap().to_string_lossy().into_owned(),
                 fs::read(&path).ok(),
             )
         })
+        .filter(|(name, _)| !UNCOMPARED.contains(&name.as_str()))
         .collect()
 }
 
@@ -668,10 +671,9 @@ fn interrupted_exceptional_restore_keeps_the_old_files_or_completes() {
                 "{fault}"
             );
             let mut after = files(&directory);
-            // An abrupt exit can leave the encrypted verification stage behind.
             // `-shm` is SQLite's rebuildable index; reopening the damaged database rewrites it.
-            after
-                .retain(|name, _| !name.starts_with("backup-stage-") && name != "protected.db-shm");
+            // The encrypted stage abandoned by the abrupt exit must already be gone.
+            after.remove("protected.db-shm");
             let mut before = before.clone();
             before.remove("protected.db-shm");
             let differs: Vec<&String> = after

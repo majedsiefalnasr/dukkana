@@ -10,6 +10,7 @@ use super::{
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -79,30 +80,46 @@ impl BackupKind {
         }
     }
 
-    /// Automatic pruning (#36) MUST exclude manual and Safety Backups.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn is_prunable(self) -> bool {
         matches!(self, Self::Automatic)
     }
 }
 
-/// Returns true only when `file_name` matches a prunable automatic Backup filename:
-/// `dukkana-backup-automatic-YYYYMMDDTHHMMSSZ-<8-lowercase-hex>.age`.
-/// Manual, Safety, partial, hidden, and renamed files always return false.
-pub fn is_automatic_backup_filename(file_name: &str) -> bool {
-    const PREFIX: &str = "dukkana-backup-automatic-";
-    const SUFFIX: &str = ".age";
-    if file_name.contains('/') || file_name.contains('\\') || file_name.starts_with('.') {
-        return false;
-    }
-    let Some(rest) = file_name
-        .strip_prefix(PREFIX)
-        .and_then(|value| value.strip_suffix(SUFFIX))
-    else {
-        return false;
-    };
-    let bytes = rest.as_bytes();
-    // YYYYMMDDTHHMMSSZ-<8 hex> = 16 + 1 + 8 = 25 bytes
+/// Identifies the owning database in Backup filenames, so several databases can share one
+/// folder. A truncated one-way digest keeps the database id itself out of the name.
+fn database_tag(database_id: &str) -> String {
+    hex(&Sha256::digest(database_id.as_bytes())[..6])
+}
+
+/// Returns true only when `file_name` is a prunable automatic Backup of `database_id`:
+/// `dukkana-backup-automatic-YYYYMMDDTHHMMSSZ-<8-lowercase-hex>-<database tag>.age`.
+/// Manual, Safety, partial, hidden, renamed, untagged files and files of other databases
+/// always return false.
+pub fn is_automatic_backup_filename(file_name: &str, database_id: &str) -> bool {
+    file_name
+        .strip_prefix("dukkana-backup-automatic-")
+        .and_then(|value| value.strip_suffix(".age"))
+        .and_then(|value| value.strip_suffix(&format!("-{}", database_tag(database_id))))
+        .is_some_and(is_timestamp_and_suffix)
+}
+
+/// Returns true only for the unfinished form of a Backup of `database_id`, of any kind.
+fn is_partial_backup_filename(file_name: &str, database_id: &str) -> bool {
+    file_name
+        .strip_prefix(".dukkana-backup-")
+        .and_then(|value| value.strip_suffix(".age.partial"))
+        .and_then(|value| value.strip_suffix(&format!("-{}", database_tag(database_id))))
+        .and_then(|value| value.split_once('-'))
+        .is_some_and(|(kind, rest)| {
+            matches!(kind, "manual" | "safety" | "automatic") && is_timestamp_and_suffix(rest)
+        })
+}
+
+/// Strictly matches `YYYYMMDDTHHMMSSZ-<8-lowercase-hex>` with a real calendar date and time.
+fn is_timestamp_and_suffix(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    // 16 + 1 + 8 = 25 bytes
     if bytes.len() != 25 || bytes[8] != b'T' || bytes[15] != b'Z' || bytes[16] != b'-' {
         return false;
     }
@@ -290,6 +307,62 @@ impl Drop for StagingGuard {
     }
 }
 
+/// Matches `<prefix><16 lowercase hex><suffix>`, the form of this module's temporary names.
+fn is_temporary_name(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|value| value.strip_suffix(suffix))
+        .is_some_and(|value| {
+            value.len() == 16
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+/// Removes staging directories and settings files abandoned by an abrupt exit (story 50). Call
+/// only right after taking ownership of `db_directory`, when none can be in use. Best effort:
+/// links are never followed and a failure does not block opening the database.
+pub(super) fn remove_abandoned_staging(db_directory: &Path) {
+    let Ok(entries) = fs::read_dir(db_directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        let (Some(name), Ok(metadata)) = (name.to_str(), fs::symlink_metadata(&path)) else {
+            continue;
+        };
+        if is_link(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() && is_temporary_name(name, "backup-stage-", "") {
+            let _ = fs::remove_dir_all(&path);
+        } else if metadata.is_file()
+            && is_temporary_name(name, &format!(".{AUTOMATIC_SETTINGS_FILE}."), ".tmp")
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// Removes this database's unfinished archives abandoned by an abrupt exit. The folder may be
+/// shared, so every other file is left alone. Best effort, and links are never followed.
+fn remove_abandoned_partials(target_dir: &Path, database_id: &str) {
+    let Ok(entries) = fs::read_dir(target_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        if name
+            .to_str()
+            .is_some_and(|name| is_partial_backup_filename(name, database_id))
+            && fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.is_file() && !is_link(&metadata))
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 struct FileGuard(Option<PathBuf>);
 
 impl FileGuard {
@@ -444,7 +517,7 @@ fn ensure_default_target(default_target: &Path) -> Result<PathBuf> {
         .map_err(|_| Failure::BackupTargetUnavailable)
 }
 
-fn utc_now(db: &Connection) -> Result<String> {
+pub(super) fn utc_now(db: &Connection) -> Result<String> {
     db.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
         row.get::<_, String>(0)
     })
@@ -700,6 +773,15 @@ pub(super) fn stage_archive(
     Ok((stage, header.snapshot_key, metadata))
 }
 
+pub(super) fn stored_database_id(db: &Connection) -> Result<String> {
+    db.query_row(
+        "SELECT database_id FROM database_metadata WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|_| Failure::DatabaseInvalid)
+}
+
 pub(super) fn local_today(db: &Connection) -> Result<String> {
     db.query_row("SELECT date('now','localtime')", [], |row| {
         row.get::<_, String>(0)
@@ -779,8 +861,8 @@ pub fn save_settings(db_directory: &Path, settings: &BackupSettings) -> Result<(
     Ok(())
 }
 
-/// Counts regular files matching the strict automatic Backup filename pattern.
-pub fn count_automatic_backups(target_dir: &Path) -> usize {
+/// Counts regular files matching the strict automatic Backup filename pattern of `database_id`.
+pub fn count_automatic_backups(target_dir: &Path, database_id: &str) -> usize {
     let Ok(entries) = fs::read_dir(target_dir) else {
         return 0;
     };
@@ -796,16 +878,18 @@ pub fn count_automatic_backups(target_dir: &Path) -> usize {
             entry
                 .file_name()
                 .to_str()
-                .is_some_and(is_automatic_backup_filename)
+                .is_some_and(|name| is_automatic_backup_filename(name, database_id))
         })
         .count()
 }
 
-/// Prunes older automatic Backups after a new automatic Backup has succeeded and been verified.
-/// Never deletes manual or Safety Backups, symlinks, non-regular files, dotfiles, `.partial`
-/// files, or renamed files. `protected_file_name` is always retained when present.
+/// Prunes older automatic Backups of `database_id` after a new one has succeeded and been
+/// verified. Never deletes other databases' Backups, manual or Safety Backups, symlinks,
+/// non-regular files, dotfiles, `.partial` files, or renamed files. `protected_file_name` is
+/// always retained when present.
 pub fn prune_automatic_backups(
     target_dir: &Path,
+    database_id: &str,
     keep_count: usize,
     protected_file_name: Option<&str>,
 ) -> Result<PruneResult> {
@@ -842,7 +926,7 @@ pub fn prune_automatic_backups(
         };
         if name.starts_with('.')
             || name.ends_with(".partial")
-            || !is_automatic_backup_filename(&name)
+            || !is_automatic_backup_filename(&name, database_id)
         {
             skipped += 1;
             continue;
@@ -963,7 +1047,10 @@ pub(super) fn read_status(
                 )
             }
         };
-    let automatic_retained_copies = count_automatic_backups(Path::new(&automatic_effective_target));
+    let automatic_retained_copies = count_automatic_backups(
+        Path::new(&automatic_effective_target),
+        &stored_database_id(db)?,
+    );
 
     Ok(BackupStatus {
         default_target: default_target.to_string_lossy().into_owned(),
@@ -1038,14 +1125,20 @@ fn create_inner(
         .map_err(|_| Failure::DatabaseInvalid)?;
     recovery::verify_binding(&recovery_identity, &recovery_recipient)?;
 
+    // Backups of one `Database` never overlap, so this installation has no partial file in progress.
+    // Known limitation: a restored copy on another installation has the same tag, so sharing this
+    // folder with it can remove its in-progress partial file (docs/m1-closeout.md).
+    remove_abandoned_partials(&canonical_target, &database_id);
+
     let created_at = utc_now(db)?;
     let mut id_bytes = [0u8; 4];
     getrandom::fill(&mut id_bytes).map_err(|_| Failure::OperationFailed)?;
     let file_name = format!(
-        "dukkana-backup-{}-{}-{}.age",
+        "dukkana-backup-{}-{}-{}-{}.age",
         kind.as_str(),
         timestamp_slug(&created_at),
-        hex(&id_bytes)
+        hex(&id_bytes),
+        database_tag(&database_id)
     );
     let final_path = canonical_target.join(&file_name);
     let partial_path = canonical_target.join(format!(".{file_name}.partial"));
@@ -1138,6 +1231,12 @@ pub fn resolve_target(
 mod tests {
     use super::*;
     use crate::database::{keys, Database, Status, DATABASE};
+
+    // Synthetic ids. Tags were computed independently: printf '%s' <id> | shasum -a 256
+    const DATABASE_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const TAG_A: &str = "ffe054fe7ae0";
+    const DATABASE_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const TAG_B: &str = "a0fab1377f49";
 
     struct Scratch(tempfile::TempDir);
 
@@ -1411,7 +1510,10 @@ mod tests {
         assert_eq!(manual.schema_version, SCHEMA_VERSION);
         assert!(manual.path.exists());
         assert!(!manual.kind.is_prunable());
-        assert!(!is_automatic_backup_filename(&manual.file_name));
+        assert!(!is_automatic_backup_filename(
+            &manual.file_name,
+            &database_id
+        ));
         assert!(manual.file_name.starts_with("dukkana-backup-manual-"));
         assert!(manual.file_name.ends_with(".age"));
         assert_eq!(
@@ -1429,11 +1531,15 @@ mod tests {
         assert!(safety.verified);
         assert_eq!(safety.kind, BackupKind::Safety);
         assert!(!safety.kind.is_prunable());
-        assert!(!is_automatic_backup_filename(&safety.file_name));
+        assert!(!is_automatic_backup_filename(
+            &safety.file_name,
+            &database_id
+        ));
         assert!(safety.file_name.starts_with("dukkana-backup-safety-"));
         assert!(BackupKind::Automatic.is_prunable());
         assert!(is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T120000Z-deadbeef.age"
+            "dukkana-backup-automatic-20270101T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
 
         // Verify both archives independently using recovery identity.
@@ -1988,57 +2094,98 @@ mod tests {
     #[test]
     fn automatic_filename_matching_rejects_manual_safety_partial_dot_and_renamed_files() {
         assert!(is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T120000Z-deadbeef.age"
+            "dukkana-backup-automatic-20270101T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-manual-20270101T120000Z-deadbeef.age"
+            "dukkana-backup-manual-20270101T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-safety-20270101T120000Z-deadbeef.age"
+            "dukkana-backup-safety-20270101T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            ".dukkana-backup-automatic-20270101T120000Z-deadbeef.age.partial"
+            ".dukkana-backup-automatic-20270101T120000Z-deadbeef-ffe054fe7ae0.age.partial",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T120000Z-deadbeef.age.partial"
+            "dukkana-backup-automatic-20270101T120000Z-deadbeef-ffe054fe7ae0.age.partial",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T120000Z-DEADBEEF.age"
+            "dukkana-backup-automatic-20270101T120000Z-DEADBEEF-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "renamed-automatic-20270101T120000Z-deadbeef.age"
+            "renamed-automatic-20270101T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T120000Z-short.age"
+            "dukkana-backup-automatic-20270101T120000Z-short-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "../dukkana-backup-automatic-20270101T120000Z-deadbeef.age"
+            "../dukkana-backup-automatic-20270101T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         // Invalid calendar dates and clock times.
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-99999999T999999Z-deadbeef.age"
+            "dukkana-backup-automatic-99999999T999999Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270229T120000Z-deadbeef.age"
+            "dukkana-backup-automatic-20270229T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(is_automatic_backup_filename(
-            "dukkana-backup-automatic-20240229T235959Z-deadbeef.age"
+            "dukkana-backup-automatic-20240229T235959Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20271301T120000Z-deadbeef.age"
+            "dukkana-backup-automatic-20271301T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270431T120000Z-deadbeef.age"
+            "dukkana-backup-automatic-20270431T120000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T240000Z-deadbeef.age"
+            "dukkana-backup-automatic-20270101T240000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T126000Z-deadbeef.age"
+            "dukkana-backup-automatic-20270101T126000Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
         assert!(!is_automatic_backup_filename(
-            "dukkana-backup-automatic-20270101T120060Z-deadbeef.age"
+            "dukkana-backup-automatic-20270101T120060Z-deadbeef-ffe054fe7ae0.age",
+            DATABASE_A
         ));
+    }
+
+    #[test]
+    fn automatic_filename_matching_requires_the_exact_tag_of_the_same_database() {
+        assert_eq!(database_tag(DATABASE_A), TAG_A);
+        assert_eq!(database_tag(DATABASE_B), TAG_B);
+        let stem = "dukkana-backup-automatic-20270101T120000Z-deadbeef";
+        assert!(is_automatic_backup_filename(
+            &format!("{stem}-{TAG_B}.age"),
+            DATABASE_B
+        ));
+        for name in [
+            format!("{stem}-{TAG_B}.age"),
+            format!("{stem}.age"),
+            format!("{stem}-.age"),
+            format!("{stem}-{}.age", TAG_A.to_uppercase()),
+            format!("{stem}-{}.age", &TAG_A[..11]),
+            format!("{stem}-{TAG_A}0.age"),
+            format!("{stem}-{TAG_A}-{TAG_A}.age"),
+            format!("{stem}-{TAG_A}-{TAG_B}.age"),
+            format!("{stem}{TAG_A}.age"),
+        ] {
+            assert!(!is_automatic_backup_filename(&name, DATABASE_A), "{name}");
+        }
     }
 
     #[test]
@@ -2049,16 +2196,18 @@ mod tests {
 
         let mut auto_names = Vec::new();
         for day in 1..=9u8 {
-            let name = format!("dukkana-backup-automatic-202701{day:02}T090000Z-0000000{day}.age");
+            let name =
+                format!("dukkana-backup-automatic-202701{day:02}T090000Z-0000000{day}-{TAG_A}.age");
             fs::write(target_dir.join(&name), format!("auto-{day}")).unwrap();
             auto_names.push(name);
         }
 
-        let manual = "dukkana-backup-manual-20260101T090000Z-aaaaaaaa.age";
-        let safety = "dukkana-backup-safety-20260101T090000Z-bbbbbbbb.age";
-        let partial = ".dukkana-backup-automatic-20260101T090000Z-cccccccc.age.partial";
-        let renamed = "keep-me-backup-20260101T090000Z-dddddddd.age";
-        let subdir = "dukkana-backup-automatic-20260101T090000Z-eeeeeeee.age";
+        let manual = "dukkana-backup-manual-20260101T090000Z-aaaaaaaa-ffe054fe7ae0.age";
+        let safety = "dukkana-backup-safety-20260101T090000Z-bbbbbbbb-ffe054fe7ae0.age";
+        let partial =
+            ".dukkana-backup-automatic-20260101T090000Z-cccccccc-ffe054fe7ae0.age.partial";
+        let renamed = "keep-me-backup-20260101T090000Z-dddddddd-ffe054fe7ae0.age";
+        let subdir = "dukkana-backup-automatic-20260101T090000Z-eeeeeeee-ffe054fe7ae0.age";
         fs::write(target_dir.join(manual), b"manual").unwrap();
         fs::write(target_dir.join(safety), b"safety").unwrap();
         fs::write(target_dir.join(partial), b"partial").unwrap();
@@ -2069,14 +2218,19 @@ mod tests {
         {
             let link_target = target_dir.join("external-target.bin");
             fs::write(&link_target, b"outside").unwrap();
-            let symlink_name = "dukkana-backup-automatic-20250101T090000Z-ffffffff.age";
+            let symlink_name =
+                "dukkana-backup-automatic-20250101T090000Z-ffffffff-ffe054fe7ae0.age";
             std::os::unix::fs::symlink(&link_target, target_dir.join(symlink_name)).unwrap();
         }
 
         // Explicitly protect the oldest automatic file as if it were the just-verified copy.
-        let result =
-            prune_automatic_backups(&target_dir, AUTOMATIC_RETENTION_COUNT, Some(&auto_names[0]))
-                .unwrap();
+        let result = prune_automatic_backups(
+            &target_dir,
+            DATABASE_A,
+            AUTOMATIC_RETENTION_COUNT,
+            Some(&auto_names[0]),
+        )
+        .unwrap();
         assert_eq!(result.retained, AUTOMATIC_RETENTION_COUNT);
         assert_eq!(result.pruned, 2);
         assert!(result.skipped >= 5);
@@ -2097,7 +2251,7 @@ mod tests {
         assert!(target_dir.join(subdir).is_dir());
         #[cfg(unix)]
         assert!(target_dir
-            .join("dukkana-backup-automatic-20250101T090000Z-ffffffff.age")
+            .join("dukkana-backup-automatic-20250101T090000Z-ffffffff-ffe054fe7ae0.age")
             .symlink_metadata()
             .unwrap()
             .file_type()
@@ -2105,9 +2259,231 @@ mod tests {
 
         // Reject keep_count == 0.
         assert_eq!(
-            prune_automatic_backups(&target_dir, 0, None),
+            prune_automatic_backups(&target_dir, DATABASE_A, 0, None),
             Err(Failure::OperationFailed)
         );
+    }
+
+    fn seed_automatic(target_dir: &Path, tag: &str, count: u8) -> Vec<PathBuf> {
+        (1..=count)
+            .map(|day| {
+                let path = target_dir.join(format!(
+                    "dukkana-backup-automatic-202612{day:02}T080000Z-0000000{day}-{tag}.age"
+                ));
+                fs::write(&path, b"synthetic older copy").unwrap();
+                path
+            })
+            .collect()
+    }
+
+    #[test]
+    fn databases_sharing_a_folder_never_prune_or_count_each_other() {
+        let (first_scratch, second_scratch) = (Scratch::new(), Scratch::new());
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+        let (mut first, _, first_id) = setup_ready_db(&first_scratch);
+        let (mut second, _, second_id) = setup_ready_db(&second_scratch);
+        assert_ne!(database_tag(&first_id), database_tag(&second_id));
+
+        let first_old = seed_automatic(&target_dir, &database_tag(&first_id), 7);
+        let second_old = seed_automatic(&target_dir, &database_tag(&second_id), 9);
+        // Names written before the tag existed have no known owner.
+        let untagged = target_dir.join("dukkana-backup-automatic-20261101T080000Z-00000001.age");
+        fs::write(&untagged, b"synthetic untagged copy").unwrap();
+
+        let created = first
+            .run_automatic_backup_at(Some(&target_dir), "2099-01-01", |_| {})
+            .unwrap()
+            .unwrap();
+        assert!(created
+            .file_name
+            .ends_with(&format!("-{}.age", database_tag(&first_id))));
+        assert!(!created.file_name.contains(&first_id));
+        assert!(!first_old[0].exists());
+        assert!(first_old[1..].iter().all(|path| path.exists()));
+        assert!(second_old.iter().all(|path| path.exists()));
+        assert!(untagged.exists());
+        assert_eq!(count_automatic_backups(&target_dir, &first_id), 7);
+        assert_eq!(count_automatic_backups(&target_dir, &second_id), 9);
+        let retained = |db: &mut Database| {
+            db.backup_status(&target_dir)
+                .unwrap()
+                .automatic_retained_copies
+        };
+        assert_eq!(retained(&mut first), 7);
+        assert_eq!(retained(&mut second), 9);
+
+        second
+            .run_automatic_backup_at(Some(&target_dir), "2099-01-01", |_| {})
+            .unwrap()
+            .unwrap();
+        assert!(second_old[..3].iter().all(|path| !path.exists()));
+        assert!(second_old[3..].iter().all(|path| path.exists()));
+        assert!(created.path.exists());
+        assert!(untagged.exists());
+        assert_eq!(count_automatic_backups(&target_dir, &first_id), 7);
+        assert_eq!(count_automatic_backups(&target_dir, &second_id), 7);
+    }
+
+    #[test]
+    fn taking_ownership_removes_only_abandoned_staging() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("synthetic-outside");
+        fs::write(&outside_file, b"untouched").unwrap();
+
+        let stage = path.join("backup-stage-0123456789abcdef");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("verify-in-0123456789abcdef.age"), b"synthetic").unwrap();
+        let settings_temp = path.join(".backup-settings.json.0123456789abcdef.tmp");
+        fs::write(&settings_temp, b"synthetic").unwrap();
+
+        let kept_files = [
+            "backup-stage-fedcba9876543210",
+            "backup-settings.json",
+            ".backup-settings.json.tmp",
+            ".backup-settings.json.ABCDEF0123456789.tmp",
+            ".other.json.0123456789abcdef.tmp",
+        ];
+        for name in kept_files {
+            fs::write(path.join(name), b"synthetic").unwrap();
+        }
+        let kept_directories = [
+            "backup-stage-notes",
+            "backup-stage-0123456789abcdef0",
+            ".backup-settings.json.fedcba9876543210.tmp",
+            "restore.pending",
+        ];
+        for name in kept_directories {
+            fs::create_dir(path.join(name)).unwrap();
+            fs::write(path.join(name).join("inner"), b"synthetic").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(outside.path(), stage.join("link")).unwrap();
+            symlink(outside.path(), path.join("backup-stage-aaaaaaaaaaaaaaaa")).unwrap();
+            symlink(
+                &outside_file,
+                path.join(".backup-settings.json.aaaaaaaaaaaaaaaa.tmp"),
+            )
+            .unwrap();
+        }
+
+        let owner = Database::acquire(&path).unwrap();
+        assert!(!stage.exists());
+        assert!(!settings_temp.exists());
+        for name in kept_files {
+            assert!(path.join(name).is_file(), "{name}");
+        }
+        for name in kept_directories {
+            assert!(path.join(name).join("inner").is_file(), "{name}");
+        }
+        assert_eq!(fs::read(&outside_file).unwrap(), b"untouched");
+        #[cfg(unix)]
+        for name in [
+            "backup-stage-aaaaaaaaaaaaaaaa",
+            ".backup-settings.json.aaaaaaaaaaaaaaaa.tmp",
+        ] {
+            assert!(path.join(name).is_symlink(), "{name}");
+        }
+
+        // Staging of a running owner is never touched by a second instance.
+        let in_use = StagingGuard::create(&path).unwrap();
+        assert!(matches!(
+            Database::acquire(&path),
+            Err(Failure::AlreadyOwned)
+        ));
+        assert!(in_use.path().is_dir());
+        drop(owner);
+    }
+
+    #[test]
+    fn new_backup_removes_only_its_own_abandoned_partial_files() {
+        let scratch = Scratch::new();
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+        let (mut db, _, database_id) = setup_ready_db(&scratch);
+        let tag = database_tag(&database_id);
+        let abandoned = ["manual", "safety", "automatic"].map(|kind| {
+            target_dir.join(format!(
+                ".dukkana-backup-{kind}-20270101T120000Z-deadbeef-{tag}.age.partial"
+            ))
+        });
+        let finished = target_dir.join(format!(
+            "dukkana-backup-manual-20270101T120000Z-deadbeef-{tag}.age"
+        ));
+        let mut kept = vec![finished];
+        kept.extend(
+            [
+                format!(".dukkana-backup-manual-20270101T120000Z-deadbeef-{TAG_A}.age.partial"),
+                ".dukkana-backup-manual-20270101T120000Z-deadbeef.age.partial".to_owned(),
+                format!(".dukkana-backup-other-20270101T120000Z-deadbeef-{tag}.age.partial"),
+                format!(".dukkana-backup-manual-20270229T120000Z-deadbeef-{tag}.age.partial"),
+                format!("dukkana-backup-manual-20270101T120000Z-deadbeef-{tag}.age.partial"),
+                format!(".dukkana-backup-manual-20270101T120000Z-deadbeef-{tag}.age.partial.txt"),
+            ]
+            .map(|name| target_dir.join(name)),
+        );
+        for path in abandoned.iter().chain(&kept) {
+            fs::write(path, b"synthetic").unwrap();
+        }
+        let directory = target_dir.join(format!(
+            ".dukkana-backup-manual-20270101T120000Z-aaaaaaaa-{tag}.age.partial"
+        ));
+        fs::create_dir(&directory).unwrap();
+        #[cfg(unix)]
+        let link = {
+            let link = target_dir.join(format!(
+                ".dukkana-backup-manual-20270101T120000Z-bbbbbbbb-{tag}.age.partial"
+            ));
+            std::os::unix::fs::symlink(&kept[0], &link).unwrap();
+            link
+        };
+
+        // Looking at the folder is not enough; only a new Backup there cleans it.
+        db.backup_status(&target_dir).unwrap();
+        assert!(abandoned.iter().all(|path| path.exists()));
+        let record = db.create_manual_backup(Some(&target_dir), |_| {}).unwrap();
+        assert!(record.path.exists());
+        assert!(abandoned.iter().all(|path| !path.exists()));
+        for path in &kept {
+            assert_eq!(fs::read(path).unwrap(), b"synthetic", "{path:?}");
+        }
+        assert!(directory.is_dir());
+        #[cfg(unix)]
+        assert!(link.is_symlink());
+    }
+
+    #[test]
+    fn restored_database_keeps_pruning_its_own_automatic_backups() {
+        let (source, replacement) = (Scratch::new(), Scratch::new());
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+        let (mut db, identity, database_id) = setup_ready_db(&source);
+        let old = seed_automatic(&target_dir, &database_tag(&database_id), 6);
+        let before = db
+            .run_automatic_backup_at(Some(&target_dir), "2099-01-01", |_| {})
+            .unwrap()
+            .unwrap();
+        drop(db);
+        assert_eq!(count_automatic_backups(&target_dir, &database_id), 7);
+
+        let mut restored = Database::acquire(&replacement.path()).unwrap();
+        assert!(matches!(
+            restored.restore_backup(&before.path, identity, false, None),
+            Ok(Status::Ready { .. })
+        ));
+        let after = restored
+            .run_automatic_backup_at(Some(&target_dir), "2099-01-02", |_| {})
+            .unwrap()
+            .unwrap();
+        assert!(!old[0].exists());
+        assert!(old[1..].iter().all(|path| path.exists()));
+        assert!(before.path.exists());
+        assert!(after.path.exists());
+        assert_eq!(count_automatic_backups(&target_dir, &database_id), 7);
     }
 
     #[test]
@@ -2251,8 +2627,10 @@ mod tests {
         assert!(info.writable);
 
         // Seed 7 existing automatic copies plus a manual and safety copy.
+        let tag = database_tag(&database_id);
         for day in 1..=7u8 {
-            let name = format!("dukkana-backup-automatic-202612{day:02}T080000Z-0000000{day}.age");
+            let name =
+                format!("dukkana-backup-automatic-202612{day:02}T080000Z-0000000{day}-{tag}.age");
             fs::write(target_dir.join(&name), format!("old-auto-{day}")).unwrap();
         }
         let manual = db.create_manual_backup(Some(&target_dir), |_| {}).unwrap();
@@ -2283,7 +2661,7 @@ mod tests {
             .expect("expected automatic backup to run when due");
         assert!(first.verified);
         assert_eq!(first.kind, BackupKind::Automatic);
-        assert!(is_automatic_backup_filename(&first.file_name));
+        assert!(is_automatic_backup_filename(&first.file_name, &database_id));
         assert_eq!(stages.last(), Some(&BackupStage::Complete));
 
         let meta = verify_archive_file(
@@ -2298,11 +2676,13 @@ mod tests {
 
         // Exactly 7 automatic copies retained; oldest (day 1) pruned; manual and safety kept.
         assert_eq!(
-            count_automatic_backups(&target_dir),
+            count_automatic_backups(&target_dir, &database_id),
             AUTOMATIC_RETENTION_COUNT
         );
         assert!(!target_dir
-            .join("dukkana-backup-automatic-20261201T080000Z-00000001.age")
+            .join(format!(
+                "dukkana-backup-automatic-20261201T080000Z-00000001-{tag}.age"
+            ))
             .exists());
         assert!(first.path.exists());
         assert!(manual.path.exists());
@@ -2349,7 +2729,7 @@ mod tests {
         assert_eq!(fail_stages, vec![BackupStage::Failed]);
         assert!(!default_target.exists());
         assert_eq!(
-            count_automatic_backups(&target_dir),
+            count_automatic_backups(&target_dir, &database_id),
             AUTOMATIC_RETENTION_COUNT
         );
         assert!(manual.path.exists());

@@ -23,6 +23,12 @@ node scripts/bundle-age.mjs /path/to/new-age-bundle verify src-tauri/target/rele
 
 On Windows, install the generated NSIS bundle (e.g. `src-tauri/target/release/bundle/nsis/*.exe`) and pass the installation directory to `bundle-age.mjs verify`. On macOS, install both Rust Apple targets, pass `universal` instead of `native` to `scripts/bundle-age.mjs`, and build with `pnpm tauri build --config /path/to/new-age-bundle/tauri.age.conf.json --target universal-apple-darwin --bundles app`. See [ADR 0004](docs/adr/0004-m0-ci-and-measurement.md) for the M0 checks and build policy.
 
+After the macOS universal build, verify the bundled helpers:
+
+```sh
+node scripts/bundle-age.mjs /path/to/new-age-bundle verify src-tauri/target/universal-apple-darwin/release/bundle/macos/Dukkana.app/Contents/Resources
+```
+
 ## Desktop checks
 
 The pull-request workflow runs WebdriverIO against a separate, feature-enabled native executable (Windows WebView2 and macOS WKWebView), not against a browser or the distributed application. It uses the embedded W3C driver directly. To reproduce on an interactive desktop (with a fresh `age` staging directory from `scripts/bundle-age.mjs`):

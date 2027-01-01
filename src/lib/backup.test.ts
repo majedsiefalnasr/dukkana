@@ -78,8 +78,8 @@ describe('backup IPC helpers', () => {
 
     expect(
       parseBackupRecord({
-        path: '/mnt/usb/dukkana-backup-manual-20270101T120000Z-deadbeef.age',
-        file_name: 'dukkana-backup-manual-20270101T120000Z-deadbeef.age',
+        path: '/mnt/usb/dukkana-backup-manual-20270101T120000Z-deadbeef-ffe054fe7ae0.age',
+        file_name: 'dukkana-backup-manual-20270101T120000Z-deadbeef-ffe054fe7ae0.age',
         kind: 'manual',
         schema_version: 1,
         created_at: '2027-01-01T12:00:00.000Z',
@@ -88,8 +88,8 @@ describe('backup IPC helpers', () => {
         verified: true,
       }),
     ).toEqual({
-      path: '/mnt/usb/dukkana-backup-manual-20270101T120000Z-deadbeef.age',
-      fileName: 'dukkana-backup-manual-20270101T120000Z-deadbeef.age',
+      path: '/mnt/usb/dukkana-backup-manual-20270101T120000Z-deadbeef-ffe054fe7ae0.age',
+      fileName: 'dukkana-backup-manual-20270101T120000Z-deadbeef-ffe054fe7ae0.age',
       kind: 'manual',
       schemaVersion: 1,
       createdAt: '2027-01-01T12:00:00.000Z',

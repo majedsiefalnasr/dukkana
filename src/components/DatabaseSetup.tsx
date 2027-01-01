@@ -148,6 +148,7 @@ export function DatabaseSetupView({
       </h3>
       <p role="status">{t(busy ? 'database.pending' : `database.${status.state}`)}</p>
       <p className="text-sm text-muted-foreground">{t('database.trust')}</p>
+      <p className="text-sm text-muted-foreground">{t('database.auditTrust')}</p>
       {!busy && status.state === 'setup_required' && (
         <div className="space-y-2">
           <Button data-testid="database-initialize" disabled={busy} onClick={onInitialize}>
