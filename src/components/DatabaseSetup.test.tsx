@@ -58,6 +58,8 @@ describe('database setup view', () => {
     const pending = render(locale, { state: 'confirmation_required' });
     expect(pending).toContain(i18n.t('database.lossRisk'));
     expect(pending).toContain(i18n.t('database.trust'));
+    expect(i18n.exists('database.auditTrust')).toBe(true);
+    expect(pending).toContain(i18n.t('database.auditTrust'));
     expect(pending).toContain(i18n.t('database.showKey'));
     expect(pending).not.toContain(syntheticKey);
     const revealed = render(locale, { state: 'confirmation_required' }, syntheticKey);
@@ -73,6 +75,7 @@ describe('database setup view', () => {
     const ready = render(locale, status, syntheticKey);
     expect(ready).toContain(`dir="${getDirection(locale)}"`);
     expect(ready).toContain(i18n.t('database.trust'));
+    expect(ready).toContain(i18n.t('database.auditTrust'));
     expect(ready).toContain(i18n.t('database.oldBackups'));
     expect(ready).toContain(i18n.t('database.lostKey'));
     expect(ready).not.toContain('role="alert"');
