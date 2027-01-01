@@ -1333,7 +1333,11 @@ mod tests {
         let retired = destination.path().join("restore.retired");
         fs::create_dir(&retired).unwrap();
         fs::write(retired.join("stale"), b"leftover").unwrap();
+        // On macOS, Keychain entries are external to the directory and can outlive restore.pending.
+        #[cfg(target_os = "macos")]
         keys::store(&pending, &old_key).unwrap();
+        #[cfg(not(target_os = "macos"))]
+        let _ = &old_key;
         let mut reopened = Database::acquire(&destination.path()).unwrap();
         assert!(
             matches!(reopened.status(), Status::Ready { database_id, .. } if database_id == source_id)
