@@ -910,10 +910,12 @@ name = "dukkana"
 version = "0.1.0"
 dependencies = [
  "age",
+ "axum",
  "getrandom 0.4.4",
  "rusqlite",
  "rusqlite_migration",
  "security-framework",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -921,6 +923,7 @@ dependencies = [
  "tauri-plugin-store",
  "tauri-plugin-wdio-webdriver",
  "tempfile",
+ "tokio",
  "webview2-com",
  "windows",
  "zeroize",
