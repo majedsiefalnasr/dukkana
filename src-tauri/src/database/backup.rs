@@ -80,8 +80,7 @@ impl BackupKind {
         }
     }
 
-    /// Automatic pruning (#36) MUST exclude manual and Safety Backups.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn is_prunable(self) -> bool {
         matches!(self, Self::Automatic)
     }

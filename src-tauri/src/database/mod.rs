@@ -1493,8 +1493,7 @@ impl Database {
         self.create_backup(target, backup::BackupKind::Manual, on_progress)
     }
 
-    // Shared Safety Backup seam for upcoming migration (#35) and Restore (#37) flows.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn create_safety_backup(
         &mut self,
         target_dir: &Path,
