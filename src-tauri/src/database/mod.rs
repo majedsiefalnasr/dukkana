@@ -1321,9 +1321,12 @@ impl Database {
         now_local_date: &str,
         mut on_progress: impl FnMut(backup::BackupStage),
     ) -> Result<Option<backup::BackupRecord>> {
-        let last_auto_date = {
+        let (last_auto_date, database_id) = {
             let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
-            backup::last_automatic_success(db)?.map(|(_, date)| date)
+            (
+                backup::last_automatic_success(db)?.map(|(_, date)| date),
+                backup::stored_database_id(db)?,
+            )
         };
         if backup::evaluate_automatic_schedule(now_local_date, last_auto_date.as_deref())
             == backup::AutomaticScheduleState::CompletedToday
@@ -1379,6 +1382,7 @@ impl Database {
         // Prune older automatic backups strictly after the new backup succeeded and was verified.
         if let Err(error) = backup::prune_automatic_backups(
             &target,
+            &database_id,
             backup::AUTOMATIC_RETENTION_COUNT,
             Some(&record.file_name),
         ) {
@@ -2047,7 +2051,10 @@ mod tests {
             .collect();
         assert_eq!(entries.len(), 1);
         let file_name = entries[0].file_name().unwrap().to_str().unwrap();
-        assert!(!backup::is_automatic_backup_filename(file_name));
+        assert!(!backup::is_automatic_backup_filename(
+            file_name,
+            &database_id
+        ));
         let verified = backup::verify_archive_file(
             &entries[0],
             recovery.as_bytes(),
