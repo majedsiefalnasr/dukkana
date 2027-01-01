@@ -49,7 +49,15 @@ const resources = {
         lossRisk:
           'احفظ المفتاح في مكان آمن خارج هذا الجهاز. فقدان الوصول إلى مفتاح الجهاز ومفتاح استعادة البيانات معاً قد يجعل الاستعادة مستحيلة.',
         trust:
-          'التشفير يحمي البيانات المخزنة. لا يحميها من اختراق نظام التشغيل أثناء تشغيله أو من أشخاص يستخدمون حساب النظام نفسه أو من هجمات الشبكة.',
+          'التشفير يحمي البيانات المخزنة. لا يحميها من اختراق نظام التشغيل أثناء تشغيله أو من أشخاص يستخدمون حساب النظام نفسه أو من هجمات الشبكة. حساب نظام التشغيل هو حد الثقة حالياً، ولا تتحقق دكانة من هوية صاحب المتجر قبل إصدار لاحق.',
+        oldBackups:
+          'تبقى كل نسخة احتياطية قابلة للاستعادة بمفتاح استعادة البيانات الخاص بها، فاحتفظ بالمفاتيح القديمة. لا يتوفر في هذا الإصدار تبديل المفاتيح أو إلغاؤها.',
+        lostKey: 'فقدت مفتاح استعادة البيانات؟',
+        redisplay: {
+          verification_unavailable:
+            'لا يمكن عرض المفتاح مرة أخرى في هذا الإصدار لأن التحقق الموثوق من المستخدم عبر نظام التشغيل غير متاح، وقد أُجّل إلى إصدار لاحق. ما زالت قاعدة البيانات تعمل على هذا الجهاز. احتفظ بالجهاز وبيانات دكانة وحساب النظام كما هي، وابحث عن المفتاح المحفوظ. بدون المفتاح قد يتعذر استعادة البيانات إذا تعطل هذا الجهاز.',
+          failed: 'تعذر إكمال الطلب ولم يُعرض المفتاح. أعد المحاولة، وإذا تكرر الخطأ فأعد تشغيل دكانة.',
+        },
         errors: {
           storage_unavailable: 'تحقق من الوصول إلى مجلد بيانات التطبيق.',
           already_owned: 'قاعدة البيانات مستخدمة في نسخة أخرى من دكانة. أغلقها ثم أعد المحاولة.',
@@ -171,7 +179,16 @@ const resources = {
         lossRisk:
           'Keep the key securely outside this device. Losing both device key access and the Data Recovery Key may make recovery impossible.',
         trust:
-          'Encryption protects stored data. It does not protect against a compromised running operating system, other people using the same OS account, or network attacks.',
+          'Encryption protects stored data. It does not protect against a compromised running operating system, other people using the same OS account, or network attacks. The OS account is the trust boundary for now; Dukkana does not verify the shop owner until a later version.',
+        oldBackups:
+          'Each Backup remains recoverable with its own Data Recovery Key, so keep older keys. Key rotation and revocation are not available in this version.',
+        lostKey: 'Lost your Data Recovery Key?',
+        redisplay: {
+          verification_unavailable:
+            'This version cannot show the key again because trustworthy operating system user verification is not available; it is deferred to a later version. The database still works on this device. Keep this device, its Dukkana data and the OS account intact, and look for your saved key. Without the key, recovery may be impossible if this device fails.',
+          failed:
+            'The request could not be completed and the key was not shown. Try again; if it keeps failing, restart Dukkana.',
+        },
         errors: {
           storage_unavailable: 'Check access to the application data directory.',
           already_owned: 'Another Dukkana instance owns the database. Close it and retry.',

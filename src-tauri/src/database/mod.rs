@@ -56,6 +56,14 @@ pub enum Status {
     },
 }
 
+/// Re-display outcome. It deliberately has no variant that can carry a key: M1 has no approved
+/// operating-system verification, so access is deferred to M2 (ADR 0007).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryKeyRedisplay {
+    VerificationUnavailable,
+}
+
 pub struct Database {
     directory: PathBuf,
     // The connection drops before the exclusive directory lock is released.
@@ -194,7 +202,7 @@ fn verify_file(path: &Path) -> Result<()> {
     let mut header = [0; 16];
     file.read_exact(&mut header)
         .map_err(|_| Failure::DatabaseInvalid)?;
-    if length < 4096 || &header == b"SQLite format 3\0" {
+    if length < 4096 || length % 4096 != 0 || &header == b"SQLite format 3\0" {
         return Err(Failure::DatabaseInvalid);
     }
     Ok(())
@@ -683,6 +691,19 @@ impl Database {
             .map_err(|_| Failure::DatabaseInvalid)
     }
 
+    /// Records a request to show the saved key again without ever returning, logging, or exposing the key.
+    pub fn request_recovery_key_redisplay(&mut self) -> Result<RecoveryKeyRedisplay> {
+        let ready = matches!(self.status_result()?, Status::Ready { .. });
+        if let Some(db) = &self.connection {
+            let outcome = if ready { "unavailable" } else { "rejected" };
+            audit(db, "recovery_key_redisplay", outcome)?;
+        }
+        if !ready {
+            return Err(Failure::OperationFailed);
+        }
+        Ok(RecoveryKeyRedisplay::VerificationUnavailable)
+    }
+
     pub fn confirm(&mut self, saved: bool) -> Result<()> {
         if !matches!(self.status_result()?, Status::ConfirmationRequired) {
             if let Some(db) = &self.connection {
@@ -1164,6 +1185,66 @@ mod tests {
         assert!(reopened.connection.is_none());
     }
 
+    #[test]
+    fn defers_recovery_key_redisplay_without_exposing_the_key() {
+        fn outcomes(db: &Database) -> Vec<String> {
+            db.connection
+                .as_ref()
+                .unwrap()
+                .prepare(
+                    "SELECT outcome FROM audit_events WHERE operation='recovery_key_redisplay' ORDER BY id",
+                )
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap()
+        }
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let mut db = Database::acquire(&path).unwrap();
+        assert!(db.request_recovery_key_redisplay().is_err());
+        assert!(matches!(db.status(), Status::SetupRequired));
+        db.initialize().unwrap();
+        assert!(db.request_recovery_key_redisplay().is_err());
+        let recovery = db.recovery_key().unwrap();
+        db.confirm(true).unwrap();
+        drop(db);
+
+        let mut db = Database::acquire(&path).unwrap();
+        for _ in 0..2 {
+            let reply = db.request_recovery_key_redisplay().unwrap();
+            assert_eq!(
+                serde_json::to_value(reply).unwrap(),
+                serde_json::json!("verification_unavailable")
+            );
+        }
+        assert!(db.recovery_key().is_err());
+        assert_eq!(outcomes(&db), ["rejected", "unavailable", "unavailable"]);
+        let conn = db.connection.as_ref().unwrap();
+        let leaked: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM audit_events WHERE instr(operation || outcome || coalesce(actor,''), ?))",
+                [recovery.as_str()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!leaked);
+
+        // An attempt that cannot be audited fails with a secret-free reason.
+        conn.pragma_update(None, "query_only", true).unwrap();
+        assert_eq!(
+            db.request_recovery_key_redisplay(),
+            Err(Failure::OperationFailed)
+        );
+        drop(db);
+        keys::remove(&path);
+        let mut db = Database::acquire(&path).unwrap();
+        assert_eq!(
+            db.request_recovery_key_redisplay(),
+            Err(Failure::KeyMissing)
+        );
+    }
     #[test]
     fn refuses_orphaned_initialization_sidecars_even_without_key() {
         for name in [
