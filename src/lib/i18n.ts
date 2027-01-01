@@ -67,7 +67,8 @@ const resources = {
           'احفظ المفتاح في مكان آمن خارج هذا الجهاز. فقدان الوصول إلى مفتاح الجهاز ومفتاح استعادة البيانات معاً قد يجعل الاستعادة مستحيلة.',
         trust:
           'التشفير يحمي البيانات المخزنة. لا يحميها من اختراق نظام التشغيل أثناء تشغيله أو من أشخاص يستخدمون حساب النظام نفسه أو من هجمات الشبكة. حساب نظام التشغيل هو حد الثقة حالياً، ولا تتحقق دكانة من هوية صاحب المتجر قبل إصدار لاحق.',
-        auditTrust: 'لا يقبل سجل التدقيق سوى الإضافة من خلال التطبيق، لكنه ليس سجلاً مستقلاً محصّناً ضد العبث.',
+        auditTrust:
+          'التطبيق يضيف إلى سجل التدقيق فقط، ولا يعدّل ما فيه أو يحذفه. لكن من يملك الوصول إلى ملف قاعدة البيانات ومفتاحها يستطيع تغيير السجل من خارج التطبيق.',
         oldBackups:
           'تبقى كل نسخة احتياطية قابلة للاستعادة بمفتاح استعادة البيانات الخاص بها، فاحتفظ بالمفاتيح القديمة. لا يتوفر في هذا الإصدار تبديل المفاتيح أو إلغاؤها.',
         lostKey: 'فقدت مفتاح استعادة البيانات؟',
@@ -247,7 +248,7 @@ const resources = {
         trust:
           'Encryption protects stored data. It does not protect against a compromised running operating system, other people using the same OS account, or network attacks. The OS account is the trust boundary for now; Dukkana does not verify the shop owner until a later version.',
         auditTrust:
-          'The Audit Log is append-only only through the application; it is not an independent tamper-proof record.',
+          'The application only adds to the Audit Log; it never edits or deletes entries. However, anyone with access to the database file and its key can change the log outside the application.',
         oldBackups:
           'Each Backup remains recoverable with its own Data Recovery Key, so keep older keys. Key rotation and revocation are not available in this version.',
         lostKey: 'Lost your Data Recovery Key?',
