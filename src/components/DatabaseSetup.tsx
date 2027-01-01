@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { BackupPanel } from './BackupPanel';
 import { Button } from './ui/button';
 import {
   applyCurrentDatabaseReply,
@@ -60,20 +61,23 @@ export function DatabaseSetup() {
     });
   }
   return (
-    <DatabaseSetupView
-      status={status}
-      recoveryKey={key}
-      saved={saved}
-      busy={busy}
-      redisplay={redisplay}
-      onSaved={setSaved}
-      onHide={hide}
-      onReveal={() => void reveal()}
-      onInitialize={() => void update(initializeDatabase)}
-      onConfirm={() => void update(() => confirmDatabase(saved))}
-      onRetry={() => void update(loadDatabaseStatus)}
-      onRequestRedisplay={() => void requestRedisplay()}
-    />
+    <>
+      <DatabaseSetupView
+        status={status}
+        recoveryKey={key}
+        saved={saved}
+        busy={busy}
+        redisplay={redisplay}
+        onSaved={setSaved}
+        onHide={hide}
+        onReveal={() => void reveal()}
+        onInitialize={() => void update(initializeDatabase)}
+        onConfirm={() => void update(() => confirmDatabase(saved))}
+        onRetry={() => void update(loadDatabaseStatus)}
+        onRequestRedisplay={() => void requestRedisplay()}
+      />
+      {status.state === 'ready' && <BackupPanel />}
+    </>
   );
 }
 

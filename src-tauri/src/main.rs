@@ -4,8 +4,8 @@ mod database;
 mod measure;
 mod server;
 
-use std::{sync::Mutex, time::Instant};
-use tauri::Manager;
+use std::{path::PathBuf, sync::Mutex, time::Instant};
+use tauri::{Emitter, Manager};
 
 type LocalDatabase = Mutex<Option<database::Database>>;
 
@@ -83,6 +83,65 @@ async fn database_confirm(app: tauri::AppHandle, saved: bool) -> database::Statu
     })
     .await
     .unwrap_or_else(|reason| database::Status::RecoveryRequired { reason })
+}
+
+#[derive(Clone, serde::Serialize)]
+struct BackupProgressEvent {
+    stage: database::backup::BackupStage,
+}
+
+#[tauri::command]
+async fn backup_status(
+    app: tauri::AppHandle,
+) -> Result<database::backup::BackupStatus, database::Failure> {
+    database_operation(app, |db| {
+        let default_target = db.default_backup_directory();
+        db.backup_status(&default_target)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn backup_inspect_target(
+    app: tauri::AppHandle,
+    target_path: Option<String>,
+) -> Result<database::backup::BackupTargetInfo, database::Failure> {
+    database_operation(app, move |db| {
+        let default_target = db.default_backup_directory();
+        let override_path = target_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        match override_path {
+            Some(path) => database::backup::inspect_target(db.directory(), &path),
+            None => {
+                let target =
+                    database::backup::resolve_target(db.directory(), &default_target, None)?;
+                database::backup::inspect_target(db.directory(), &target)
+            }
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn backup_create_manual(
+    app: tauri::AppHandle,
+    target_path: Option<String>,
+) -> Result<database::backup::BackupRecord, database::Failure> {
+    let emitter = app.clone();
+    database_operation(app, move |db| {
+        let override_path = target_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        db.create_manual_backup(override_path.as_deref(), |stage| {
+            let _ = emitter.emit("backup-progress", BackupProgressEvent { stage });
+        })
+    })
+    .await
 }
 
 type EmbeddedServer = Mutex<Option<server::Server>>;
@@ -205,6 +264,9 @@ fn main() {
             database_recovery_key,
             database_recovery_key_redisplay,
             database_confirm,
+            backup_status,
+            backup_inspect_target,
+            backup_create_manual,
             #[cfg(feature = "desktop-e2e")]
             e2e_minimize,
             #[cfg(feature = "desktop-e2e")]

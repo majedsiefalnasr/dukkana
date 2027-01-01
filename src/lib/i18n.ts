@@ -73,6 +73,51 @@ const resources = {
           operation_failed: 'تعذر إكمال العملية. أعد التحقق.',
           recovery_helper_unavailable:
             'أداة إنشاء مفتاح الاستعادة المعتمدة غير متاحة. تحقق من تثبيت دكانة ثم أعد المحاولة.',
+          backup_target_unavailable: 'وجهة النسخ الاحتياطي غير متاحة أو لا يمكن الكتابة فيها.',
+          backup_target_full: 'المساحة غير كافية على وجهة النسخ الاحتياطي.',
+          backup_too_large: 'حجم قاعدة البيانات يتجاوز الحد المسموح به للنسخ الاحتياطي.',
+          backup_verification_failed: 'فشل التحقق من سلامة النسخة الاحتياطية ولم يتم اعتمادها.',
+        },
+      },
+      backup: {
+        title: 'النسخ الاحتياطي اليدوي المشفر',
+        description:
+          'أنشئ نسخة احتياطية مشفرة وقابلة للنقل مع التحقق الكامل قبل اعتمادها. النسخ اليدوية ونسخ الأمان لا تُحذف تلقائياً.',
+        lastSuccessLabel: 'آخر نسخة ناجحة',
+        lastAttemptLabel: 'آخر محاولة',
+        never: 'لا توجد بعد',
+        outcome: {
+          success: 'نجحت',
+          failure: 'فشلت',
+        },
+        targetLabel: 'مجلد الوجهة (اختياري)',
+        targetPlaceholder: 'المسار الافتراضي المحلي',
+        activeTarget: 'الوجهة الحالية',
+        pickerNote: 'أدخل مسار مجلد مطلق لقرص أو مجلد منفصل. منتقي المجلدات الأصلي بانتظار اعتماد التبعية.',
+        sameDiskWarning:
+          'تحذير: هذه الوجهة على نفس القرص الذي يحتوي قاعدة البيانات وقد يُفقد الاثنان معاً عند تلف القرص.',
+        createManual: 'إنشاء نسخة احتياطية يدوية',
+        working: 'جارٍ إنشاء النسخة والتحقق منها…',
+        checkTarget: 'فحص الوجهة',
+        useDefault: 'استخدام الوجهة الافتراضية',
+        createdSummary: 'تم إنشاء النسخة الاحتياطية والتحقق منها ({{size}} بايت):',
+        stages: {
+          snapshotting: 'جارٍ أخذ لقطة متسقة من قاعدة البيانات…',
+          encrypting: 'جارٍ تشفير النسخة الاحتياطية…',
+          writing: 'جارٍ كتابة الملف المشفر في الوجهة…',
+          verifying: 'جارٍ التحقق الكامل من النسخة الاحتياطية…',
+          complete: 'اكتملت النسخة الاحتياطية وتم التحقق منها بنجاح.',
+          failed: 'فشل إنشاء النسخة الاحتياطية. بقيت بياناتك والنسخ السابقة سليمة.',
+        },
+        errors: {
+          backup_target_unavailable: 'وجهة النسخ الاحتياطي غير موجودة أو غير قابلة للكتابة. لم يتم استخدام وجهة بديلة.',
+          backup_target_full: 'لا توجد مساحة كافية على وجهة النسخ الاحتياطي. لم تتغير بياناتك أو النسخ السابقة.',
+          backup_too_large: 'حجم قاعدة البيانات يتجاوز الحد المسموح به حالياً.',
+          backup_verification_failed: 'فشل التحقق من النسخة الاحتياطية وتم حذف الملف المؤقت.',
+          recovery_helper_unavailable: 'أداة التشفير المعتمدة غير متاحة. تحقق من تثبيت دكانة.',
+          storage_unavailable: 'تعذر الوصول إلى التخزين المحلي.',
+          database_invalid: 'تعذر قراءة بيانات قاعدة البيانات المحمية.',
+          operation_failed: 'تعذر إكمال عملية النسخ الاحتياطي. أعد المحاولة.',
         },
       },
       meta: {
@@ -159,6 +204,54 @@ const resources = {
           operation_failed: 'The operation failed. Check again.',
           recovery_helper_unavailable:
             'The verified recovery-key helper is unavailable. Check the Dukkana installation and retry.',
+          backup_target_unavailable: 'The backup destination is unavailable or not writable.',
+          backup_target_full: 'There is not enough free space at the backup destination.',
+          backup_too_large: 'The database exceeds the supported backup size limit.',
+          backup_verification_failed: 'Backup verification failed and the archive was not accepted.',
+        },
+      },
+      backup: {
+        title: 'Manual encrypted Backup',
+        description:
+          'Create a portable encrypted Backup that is fully verified before success. Manual and Safety Backups are excluded from automatic pruning.',
+        lastSuccessLabel: 'Last successful Backup',
+        lastAttemptLabel: 'Last attempt',
+        never: 'None yet',
+        outcome: {
+          success: 'Succeeded',
+          failure: 'Failed',
+        },
+        targetLabel: 'Destination folder (optional)',
+        targetPlaceholder: 'Default local folder',
+        activeTarget: 'Active destination',
+        pickerNote:
+          'Enter an absolute folder path for a separate disk or folder. Native folder picker awaits dependency approval.',
+        sameDiskWarning:
+          'Warning: this destination is on the same disk as the active database; both may be lost together if the disk fails.',
+        createManual: 'Create manual Backup',
+        working: 'Creating and verifying Backup…',
+        checkTarget: 'Check destination',
+        useDefault: 'Use default destination',
+        createdSummary: 'Backup created and verified ({{size}} bytes):',
+        stages: {
+          snapshotting: 'Taking a consistent database snapshot…',
+          encrypting: 'Encrypting Backup container…',
+          writing: 'Writing encrypted Backup file…',
+          verifying: 'Verifying completed Backup…',
+          complete: 'Backup completed and verified.',
+          failed: 'Backup failed. Your data and previous Backups were preserved.',
+        },
+        errors: {
+          backup_target_unavailable:
+            'The backup destination is missing or not writable. No fallback destination was used.',
+          backup_target_full:
+            'There is not enough free space at the backup destination. Your data and previous Backups were preserved.',
+          backup_too_large: 'The database exceeds the current backup size limit.',
+          backup_verification_failed: 'Backup verification failed and the temporary file was removed.',
+          recovery_helper_unavailable: 'The verified encryption helper is unavailable. Check the Dukkana installation.',
+          storage_unavailable: 'Local storage is unavailable.',
+          database_invalid: 'Could not read protected database metadata.',
+          operation_failed: 'The Backup operation failed. Try again.',
         },
       },
       meta: {

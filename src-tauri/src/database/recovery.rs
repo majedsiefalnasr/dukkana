@@ -149,7 +149,7 @@ fn verify(path: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
-fn keygen_path(age: Option<PathBuf>) -> Result<PathBuf> {
+fn verified_tools(age: Option<PathBuf>) -> Result<(PathBuf, PathBuf, &'static str, &'static str)> {
     let age = age
         .filter(|path| path.is_absolute())
         .ok_or(Failure::RecoveryHelperUnavailable)?;
@@ -161,12 +161,29 @@ fn keygen_path(age: Option<PathBuf>) -> Result<PathBuf> {
     });
     verify(&age, age_hash)?;
     verify(&keygen, keygen_hash)?;
+    Ok((age, keygen, age_hash, keygen_hash))
+}
+
+#[cfg(test)]
+fn keygen_path(age: Option<PathBuf>) -> Result<PathBuf> {
+    let (_, keygen, _, _) = verified_tools(age)?;
     Ok(keygen)
 }
 
-fn run(binary: &Path, args: &[&OsStr], input: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-    let (_, hash) = pinned_hashes().ok_or(Failure::RecoveryHelperUnavailable)?;
-    verify(binary, hash)?;
+enum RunError {
+    HelperUnavailable,
+    NonZeroExit,
+}
+
+fn run_inner(
+    binary: &Path,
+    expected_hash: &str,
+    args: &[&OsStr],
+    input: &[u8],
+    max_output: u64,
+    timeout: Duration,
+) -> std::result::Result<Zeroizing<Vec<u8>>, RunError> {
+    verify(binary, expected_hash).map_err(|_| RunError::HelperUnavailable)?;
     let mut child = Command::new(binary)
         .args(args)
         .env_clear()
@@ -174,15 +191,9 @@ fn run(binary: &Path, args: &[&OsStr], input: &[u8]) -> Result<Zeroizing<Vec<u8>
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| Failure::RecoveryHelperUnavailable)?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or(Failure::RecoveryHelperUnavailable)?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or(Failure::RecoveryHelperUnavailable)?;
+        .map_err(|_| RunError::HelperUnavailable)?;
+    let mut stdin = child.stdin.take().ok_or(RunError::HelperUnavailable)?;
+    let stdout = child.stdout.take().ok_or(RunError::HelperUnavailable)?;
     let input = Zeroizing::new(input.to_vec());
     let (written_tx, written_rx) = mpsc::channel();
     let (output_tx, output_rx) = mpsc::channel();
@@ -193,10 +204,11 @@ fn run(binary: &Path, args: &[&OsStr], input: &[u8]) -> Result<Zeroizing<Vec<u8>
     });
     thread::spawn(move || {
         let mut output = Zeroizing::new(Vec::new());
-        let result = stdout.take(4097).read_to_end(&mut output).map(|_| output);
+        let limit = max_output.saturating_add(1);
+        let result = stdout.take(limit).read_to_end(&mut output).map(|_| output);
         let _ = output_tx.send(result);
     });
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -204,27 +216,48 @@ fn run(binary: &Path, args: &[&OsStr], input: &[u8]) -> Result<Zeroizing<Vec<u8>
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(Failure::RecoveryHelperUnavailable);
+                return Err(RunError::HelperUnavailable);
             }
         }
     };
-    written_rx
+    let written = written_rx
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| Failure::RecoveryHelperUnavailable)?
-        .map_err(|_| Failure::RecoveryHelperUnavailable)?;
+        .map_err(|_| RunError::HelperUnavailable)?;
     let output = output_rx
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| Failure::RecoveryHelperUnavailable)?
-        .map_err(|_| Failure::RecoveryHelperUnavailable)?;
-    if !status.success() || output.len() > 4096 {
-        return Err(Failure::RecoveryHelperUnavailable);
+        .map_err(|_| RunError::HelperUnavailable)?
+        .map_err(|_| RunError::HelperUnavailable)?;
+    if !status.success() {
+        return Err(RunError::NonZeroExit);
+    }
+    if written.is_err() || output.len() as u64 > max_output {
+        return Err(RunError::HelperUnavailable);
     }
     Ok(output)
 }
 
+fn run(
+    binary: &Path,
+    expected_hash: &str,
+    args: &[&OsStr],
+    input: &[u8],
+    max_output: u64,
+    timeout: Duration,
+) -> Result<Zeroizing<Vec<u8>>> {
+    run_inner(binary, expected_hash, args, input, max_output, timeout)
+        .map_err(|_| Failure::RecoveryHelperUnavailable)
+}
+
 pub fn generate() -> Result<(Zeroizing<Vec<u8>>, String)> {
-    let binary = keygen_path(configured_age())?;
-    let output = run(&binary, &[], &[])?;
+    let (_, binary, _, keygen_hash) = verified_tools(configured_age())?;
+    let output = run(
+        &binary,
+        keygen_hash,
+        &[],
+        &[],
+        4096,
+        Duration::from_secs(30),
+    )?;
     let mut identities = output
         .split(|&byte| byte == b'\n')
         .filter(|line| !line.is_empty() && !line.starts_with(b"#"));
@@ -236,15 +269,22 @@ pub fn generate() -> Result<(Zeroizing<Vec<u8>>, String)> {
         return Err(Failure::RecoveryHelperUnavailable);
     }
     let identity = Zeroizing::new(identity.to_vec());
-    let recipient = derive_recipient(&binary, &identity)?;
+    let recipient = derive_recipient(&binary, keygen_hash, &identity)?;
     Ok((identity, recipient))
 }
 
-fn derive_recipient(binary: &Path, identity: &[u8]) -> Result<String> {
+fn derive_recipient(binary: &Path, keygen_hash: &str, identity: &[u8]) -> Result<String> {
     if !identity_valid(identity) {
         return Err(Failure::DatabaseInvalid);
     }
-    let recipient = run(binary, &[OsStr::new("-y")], identity)?;
+    let recipient = run(
+        binary,
+        keygen_hash,
+        &[OsStr::new("-y")],
+        identity,
+        4096,
+        Duration::from_secs(30),
+    )?;
     let recipient = std::str::from_utf8(&recipient)
         .map_err(|_| Failure::RecoveryHelperUnavailable)?
         .trim_end();
@@ -255,11 +295,94 @@ fn derive_recipient(binary: &Path, identity: &[u8]) -> Result<String> {
 }
 
 pub fn verify_binding(identity: &[u8], expected: &str) -> Result<()> {
-    let binary = keygen_path(configured_age())?;
-    if derive_recipient(&binary, identity)? != expected {
+    let (_, binary, _, keygen_hash) = verified_tools(configured_age())?;
+    if derive_recipient(&binary, keygen_hash, identity)? != expected {
         return Err(Failure::DatabaseInvalid);
     }
     Ok(())
+}
+
+/// Encrypt a bounded payload using the verified bundled official Go `age` binary
+/// and a native post-quantum recipient (`age1pq1...`).
+pub fn encrypt(recipient: &str, payload: &[u8], max_archive: u64) -> Result<Zeroizing<Vec<u8>>> {
+    if !recipient_valid(recipient) {
+        return Err(Failure::DatabaseInvalid);
+    }
+    if payload.len() as u64 > max_archive {
+        return Err(Failure::BackupTooLarge);
+    }
+    let (age, _, age_hash, _) = verified_tools(configured_age())?;
+    run(
+        &age,
+        age_hash,
+        &[OsStr::new("-e"), OsStr::new("-r"), OsStr::new(recipient)],
+        payload,
+        max_archive,
+        Duration::from_secs(60),
+    )
+}
+
+struct TempCiphertext(PathBuf);
+
+impl Drop for TempCiphertext {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Decrypt a bounded archive using the verified bundled official Go `age` binary
+/// and a native post-quantum identity (`AGE-SECRET-KEY-PQ-1...`).
+/// Only ciphertext touches the staging directory; identity is sent over stdin.
+pub fn decrypt(
+    identity: &[u8],
+    archive: &[u8],
+    staging_dir: &Path,
+    max_payload: u64,
+    max_archive: u64,
+) -> Result<Zeroizing<Vec<u8>>> {
+    if !identity_valid(identity) {
+        return Err(Failure::BackupVerificationFailed);
+    }
+    if archive.len() as u64 > max_archive {
+        return Err(Failure::BackupTooLarge);
+    }
+    let (age, _, age_hash, _) = verified_tools(configured_age())?;
+    let mut name_bytes = [0u8; 8];
+    getrandom::fill(&mut name_bytes).map_err(|_| Failure::OperationFailed)?;
+    let temp_path = staging_dir.join(format!("verify-in-{}.age", super::hex(&name_bytes)));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&temp_path)
+        .map_err(|_| Failure::StorageUnavailable)?;
+    let guard = TempCiphertext(temp_path);
+    file.write_all(archive)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| Failure::StorageUnavailable)?;
+    drop(file);
+    let output = run_inner(
+        &age,
+        age_hash,
+        &[
+            OsStr::new("-d"),
+            OsStr::new("-i"),
+            OsStr::new("-"),
+            guard.0.as_os_str(),
+        ],
+        identity,
+        max_payload,
+        Duration::from_secs(60),
+    )
+    .map_err(|error| match error {
+        RunError::NonZeroExit => Failure::BackupVerificationFailed,
+        RunError::HelperUnavailable => Failure::RecoveryHelperUnavailable,
+    })?;
+    Ok(output)
 }
 
 #[cfg(test)]
