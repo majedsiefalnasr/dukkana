@@ -7,6 +7,7 @@ import {
   loadDatabaseStatus,
   loadRecoveryKey,
   parseDatabaseStatus,
+  requestRecoveryKeyRedisplay,
 } from './database-status';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn() }));
@@ -66,6 +67,18 @@ describe('database status IPC', () => {
     resolve(syntheticKey);
     await reply;
     expect(apply).not.toHaveBeenCalled();
+  });
+  it('never returns a secret from a re-display request', async () => {
+    native.mockReset();
+    native.mockResolvedValueOnce('verification_unavailable');
+    expect(await requestRecoveryKeyRedisplay()).toBe('verification_unavailable');
+    expect(native).toHaveBeenCalledWith('database_recovery_key_redisplay');
+    for (const reply of [syntheticKey, { key: syntheticKey }, null]) {
+      native.mockResolvedValueOnce(reply);
+      expect(await requestRecoveryKeyRedisplay()).toBe('failed');
+    }
+    native.mockRejectedValueOnce(syntheticKey);
+    expect(await requestRecoveryKeyRedisplay()).toBe('failed');
   });
   it('rejects malformed key replies and hides native error payloads', async () => {
     native.mockResolvedValueOnce(syntheticKey.slice(0, -1) + 'P');

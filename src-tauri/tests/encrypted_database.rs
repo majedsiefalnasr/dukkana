@@ -56,12 +56,12 @@ fn create_database(path: &Path, key: &Key) -> Result<Connection> {
 
 fn open_database(path: &Path, key: Result<&Key>) -> Result<Connection> {
     let key = key?;
-    // SQLite reads a very short file as a new database, so require a whole first page.
-    if fs::metadata(path)
+    // SQLite reads a very short file as a new database and zero-pads short reads,
+    // so require whole SQLCipher pages.
+    let length = fs::metadata(path)
         .map_err(|_| "database unavailable")?
-        .len()
-        < PAGE_SIZE
-    {
+        .len();
+    if length < PAGE_SIZE || length % PAGE_SIZE != 0 {
         return Err("database is empty or truncated");
     }
     let database = connect(path, key)?;

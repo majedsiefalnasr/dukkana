@@ -8,7 +8,9 @@ import {
   initializeDatabase,
   loadDatabaseStatus,
   loadRecoveryKey,
+  requestRecoveryKeyRedisplay,
   type DatabaseStatus,
+  type RecoveryKeyRedisplay,
 } from '../lib/database-status';
 
 export function DatabaseSetup() {
@@ -16,6 +18,7 @@ export function DatabaseSetup() {
   const [key, setKey] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [redisplay, setRedisplay] = useState<RecoveryKeyRedisplay | null>(null);
   const request = useRef(0);
   useEffect(() => {
     const ticket = ++request.current;
@@ -50,6 +53,13 @@ export function DatabaseSetup() {
       setBusy(false);
     });
   }
+  async function requestRedisplay() {
+    setBusy(true);
+    await applyCurrentDatabaseReply(request, requestRecoveryKeyRedisplay(), (result) => {
+      setRedisplay(result);
+      setBusy(false);
+    });
+  }
   return (
     <>
       <DatabaseSetupView
@@ -57,12 +67,14 @@ export function DatabaseSetup() {
         recoveryKey={key}
         saved={saved}
         busy={busy}
+        redisplay={redisplay}
         onSaved={setSaved}
         onHide={hide}
         onReveal={() => void reveal()}
         onInitialize={() => void update(initializeDatabase)}
         onConfirm={() => void update(() => confirmDatabase(saved))}
         onRetry={() => void update(loadDatabaseStatus)}
+        onRequestRedisplay={() => void requestRedisplay()}
       />
       {status.state === 'ready' && <BackupPanel />}
     </>
@@ -74,12 +86,14 @@ interface DatabaseSetupViewProps {
   recoveryKey: string | null;
   saved: boolean;
   busy: boolean;
+  redisplay: RecoveryKeyRedisplay | null;
   onSaved: (saved: boolean) => void;
   onHide: () => void;
   onReveal: () => void;
   onInitialize: () => void;
   onConfirm: () => void;
   onRetry: () => void;
+  onRequestRedisplay: () => void;
 }
 
 export function DatabaseSetupView({
@@ -87,12 +101,14 @@ export function DatabaseSetupView({
   recoveryKey: key,
   saved,
   busy,
+  redisplay,
   onSaved,
   onHide,
   onReveal,
   onInitialize,
   onConfirm,
   onRetry,
+  onRequestRedisplay,
 }: DatabaseSetupViewProps) {
   const { t } = useTranslation();
   return (
@@ -154,9 +170,22 @@ export function DatabaseSetupView({
         </div>
       )}
       {status.state === 'ready' && (
-        <p>
-          {t('database.schema')} <span dir="ltr">{status.schemaVersion}</span>
-        </p>
+        <div className="space-y-2">
+          <p>
+            {t('database.schema')} <span dir="ltr">{status.schemaVersion}</span>
+          </p>
+          <p className="text-sm">{t('database.oldBackups')}</p>
+          {redisplay !== 'verification_unavailable' && (
+            <Button data-testid="recovery-key-redisplay" variant="outline" disabled={busy} onClick={onRequestRedisplay}>
+              {t('database.lostKey')}
+            </Button>
+          )}
+          {!busy && redisplay !== null && (
+            <p role="alert" data-testid="recovery-key-redisplay-result">
+              {t(`database.redisplay.${redisplay}`)}
+            </p>
+          )}
+        </div>
       )}
       {!busy && status.state === 'recovery_required' && (
         <div className="space-y-2">
