@@ -69,6 +69,13 @@ async fn database_recovery_key(
 }
 
 #[tauri::command]
+async fn database_recovery_key_redisplay(
+    app: tauri::AppHandle,
+) -> Result<database::RecoveryKeyRedisplay, database::Failure> {
+    database_operation(app, |db| db.request_recovery_key_redisplay()).await
+}
+
+#[tauri::command]
 async fn database_confirm(app: tauri::AppHandle, saved: bool) -> database::Status {
     database_operation(app, move |db| {
         db.confirm(saved)?;
@@ -196,6 +203,7 @@ fn main() {
             database_status,
             database_initialize,
             database_recovery_key,
+            database_recovery_key_redisplay,
             database_confirm,
             #[cfg(feature = "desktop-e2e")]
             e2e_minimize,
