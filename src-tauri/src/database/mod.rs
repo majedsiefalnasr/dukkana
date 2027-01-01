@@ -668,7 +668,11 @@ impl Database {
         audit(&db, "restore", "success")?;
         quick_check(&db)?;
         drop(db);
-        File::open(&staged)
+        // Windows FlushFileBuffers (called by sync_all) requires write access.
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&staged)
             .and_then(|file| file.sync_all())
             .map_err(|_| Failure::StorageUnavailable)?;
         sync_directory(stage.path())?;
