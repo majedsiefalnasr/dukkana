@@ -453,6 +453,15 @@ fn configure(db: &Connection) -> Result<()> {
 
 impl Database {
     pub fn acquire(directory: &Path) -> Result<Self> {
+        Self::take_ownership(directory).inspect_err(|&reason| {
+            // A second instance is normal, and the directory belongs to the first one.
+            if reason != Failure::AlreadyOwned {
+                log_diagnostic(directory, "database_acquire", reason, None);
+            }
+        })
+    }
+
+    fn take_ownership(directory: &Path) -> Result<Self> {
         fs::create_dir_all(directory).map_err(|_| Failure::StorageUnavailable)?;
         if let Some(parent) = directory.parent() {
             sync_directory(parent)?;
@@ -1617,6 +1626,40 @@ mod tests {
     fn diagnostics(directory: &Path) -> Vec<String> {
         let text = fs::read_to_string(directory.join(DIAGNOSTICS_FILE)).unwrap_or_default();
         text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn failed_ownership_is_logged_except_for_a_second_instance() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let owner = Database::acquire(&path).unwrap();
+        assert!(matches!(
+            Database::acquire(&path),
+            Err(Failure::AlreadyOwned)
+        ));
+        assert!(!path.join(DIAGNOSTICS_FILE).exists());
+        drop(owner);
+
+        fs::remove_file(path.join("owner.lock")).unwrap();
+        fs::create_dir(path.join("owner.lock")).unwrap();
+        assert!(matches!(
+            Database::acquire(&path),
+            Err(Failure::StorageUnavailable)
+        ));
+        let log = fs::read_to_string(path.join(DIAGNOSTICS_FILE)).unwrap();
+        assert!(
+            log.ends_with(" event=database_acquire reason=StorageUnavailable\n"),
+            "{log}"
+        );
+        assert_eq!(log.lines().count(), 1);
+
+        // Logging that cannot work does not change the outcome.
+        let not_a_directory = path.join("synthetic-file");
+        fs::write(&not_a_directory, b"synthetic").unwrap();
+        assert!(matches!(
+            Database::acquire(&not_a_directory),
+            Err(Failure::StorageUnavailable)
+        ));
     }
 
     #[test]
