@@ -22,6 +22,11 @@ use zeroize::Zeroizing;
 type Key = [u8; 32];
 type Result<T> = std::result::Result<T, Failure>;
 const DATABASE: &str = "protected.db";
+const DATABASE_SIDECARS: [&str; 3] = [
+    "protected.db-wal",
+    "protected.db-shm",
+    "protected.db-journal",
+];
 const STAGING: &str = "initializing.db";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -45,6 +50,10 @@ pub enum Failure {
     BackupTooLarge,
     BackupVerificationFailed,
     BackupInProgress,
+    RestoreSafetyBackupFailed,
+    RestoreSafetyBackupFull,
+    RestoreSafetyBackupUnavailable,
+    RestoreConfirmationRequired,
 }
 
 #[derive(Clone, Serialize)]
@@ -513,6 +522,7 @@ impl Database {
 
     fn status_result(&mut self) -> Result<Status> {
         if self.connection.is_none() {
+            self.finish_pending_restore()?;
             if exists(&self.directory.join(DATABASE))? {
                 self.open()?;
             } else if exists(&self.directory.join(STAGING))? {
@@ -529,6 +539,211 @@ impl Database {
         Self::connection_status(self.connection.as_ref().ok_or(Failure::DatabaseMissing)?)
     }
 
+    /// The pending directory is published with a verified database already inside it.
+    /// Its database disappears only when atomically installed at the canonical path.
+    fn finish_pending_restore(&self) -> Result<()> {
+        let pending = self.directory.join("restore.pending");
+        let retired = self.directory.join("restore.retired");
+        if !exists(&pending)? {
+            if exists(&retired)? {
+                keys::delete(&pending)?;
+                fs::remove_dir_all(&retired).map_err(|_| Failure::StorageUnavailable)?;
+                sync_directory(&self.directory)?;
+            }
+            return Ok(());
+        }
+        let path = self.directory.join(DATABASE);
+        if !exists(&pending.join("verified-snapshot.db"))? {
+            let key = match keys::load(&pending) {
+                Ok(key) => key,
+                Err(Failure::KeyMissing) => keys::load(&self.directory)?,
+                Err(reason) => return Err(reason),
+            };
+            let db = connect(&path, &key)?;
+            quick_check(&db)?;
+            validate_schema(&db)?;
+            drop(db);
+            keys::replace(&self.directory, &key)?;
+            let protected = keys::load(&self.directory)?;
+            drop(connect(&path, &protected)?);
+        } else if exists(&path)? {
+            // A rare cross-directory rename split-brain could leave verified-snapshot.db in
+            // pending while protected.db already points at the new database. Verify the canonical
+            // key opens protected.db before retiring pending; otherwise try the pending key.
+            let canonical_ok = keys::load(&self.directory)
+                .and_then(|key| connect(&path, &key))
+                .is_ok();
+            if !canonical_ok {
+                if let Ok(pending_key) = keys::load(&pending) {
+                    if let Ok(db) = connect(&path, &pending_key) {
+                        quick_check(&db)?;
+                        validate_schema(&db)?;
+                        drop(db);
+                        keys::replace(&self.directory, &pending_key)?;
+                        let protected = keys::load(&self.directory)?;
+                        drop(connect(&path, &protected)?);
+                    }
+                }
+            }
+        }
+        // Retire the marker atomically before removing files. A crash while cleaning up
+        // cannot be mistaken for a successful database swap.
+        publish_file(&pending, &retired)?;
+        sync_directory(&self.directory)?;
+        keys::delete(&pending)?;
+        fs::remove_dir_all(&retired).map_err(|_| Failure::StorageUnavailable)?;
+        sync_directory(&self.directory)
+    }
+
+    pub fn restore_backup(
+        &mut self,
+        archive: &Path,
+        identity: Zeroizing<String>,
+        confirmed: bool,
+        safety_target: Option<&Path>,
+    ) -> Result<Status> {
+        let _guard = self.acquire_maintenance_guard()?;
+        let result = self.restore_backup_inner(archive, identity, confirmed, safety_target);
+        if result.is_err() {
+            if let Some(db) = &self.connection {
+                let _ = audit(db, "restore", "failure");
+            }
+        }
+        result
+    }
+
+    fn restore_backup_inner(
+        &mut self,
+        archive: &Path,
+        identity: Zeroizing<String>,
+        confirmed: bool,
+        safety_target: Option<&Path>,
+    ) -> Result<Status> {
+        if !recovery::identity_valid(identity.as_bytes()) {
+            return Err(Failure::BackupVerificationFailed);
+        }
+        let (stage, key, metadata) =
+            backup::stage_archive(archive, identity.as_bytes(), &self.directory)?;
+        let staged = stage.path().join("verified-snapshot.db");
+        let mut db = connect(&staged, &key)?;
+        // The activation protocol moves one complete file. Any staged journal must be
+        // checkpointed before migrations and the restore audit are committed.
+        let journal_mode: String = db
+            .query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))
+            .map_err(|_| Failure::BackupVerificationFailed)?;
+        if journal_mode != "delete" {
+            return Err(Failure::BackupVerificationFailed);
+        }
+        let plan = &migrations::PRODUCTION_PLAN;
+        if metadata.schema_version < plan.min_supported_version {
+            return Err(Failure::SchemaUnsupported);
+        }
+        if metadata.schema_version < plan.target_version {
+            migrations::run_upgrade(&mut db, metadata.schema_version, plan, |tx| {
+                audit(tx, "schema_migration", "success")
+            })?;
+        }
+        validate_schema(&db)?;
+        migrations::foreign_key_check(&db)?;
+        Self::verify_recovery_binding(&db)?;
+        let stored_identity = Zeroizing::new(
+            db.query_row(
+                "SELECT recovery_key FROM database_metadata WHERE singleton=1",
+                [],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .map_err(|_| Failure::BackupVerificationFailed)?,
+        );
+        if stored_identity.as_slice() != identity.as_bytes() {
+            return Err(Failure::BackupVerificationFailed);
+        }
+        drop(stored_identity);
+        drop(identity);
+        let Status::Ready { database_id, .. } = Self::connection_status(&db)? else {
+            return Err(Failure::BackupVerificationFailed);
+        };
+        if database_id != metadata.database_id {
+            return Err(Failure::BackupVerificationFailed);
+        }
+        audit(&db, "restore", "success")?;
+        quick_check(&db)?;
+        drop(db);
+        // Windows FlushFileBuffers (called by sync_all) requires write access.
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&staged)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| Failure::StorageUnavailable)?;
+        sync_directory(stage.path())?;
+
+        match self.status_result()? {
+            Status::Ready { .. } => {
+                if !confirmed {
+                    return Err(Failure::RestoreConfirmationRequired);
+                }
+                let db = self.connection.as_ref().ok_or(Failure::DatabaseMissing)?;
+                self.create_backup_on_connection(
+                    db,
+                    safety_target,
+                    backup::BackupKind::Safety,
+                    true,
+                    |_| {},
+                )
+                .map_err(|reason| match reason {
+                    Failure::BackupTargetFull => Failure::RestoreSafetyBackupFull,
+                    Failure::BackupTargetUnavailable => Failure::RestoreSafetyBackupUnavailable,
+                    _ => Failure::RestoreSafetyBackupFailed,
+                })?;
+                // Close WAL cleanly before replacing the main database. No concurrent
+                // operations can run while the maintenance and database guards are held.
+                let journal_mode: String = db
+                    .query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))
+                    .map_err(|_| Failure::OperationFailed)?;
+                if journal_mode != "delete" {
+                    return Err(Failure::OperationFailed);
+                }
+                self.connection.take();
+            }
+            Status::SetupRequired => (),
+            _ => return Err(Failure::OperationFailed),
+        }
+        let pending = self.directory.join("restore.pending");
+        if let Err(reason) =
+            publish_file(stage.path(), &pending).and_then(|()| sync_directory(&self.directory))
+        {
+            // Reopen the live database if it was closed so restore_backup records restore:failure.
+            let _ = self.status_result();
+            return Err(reason);
+        }
+        let activation = (|| {
+            keys::store(&pending, &key)?;
+            let protected = keys::load(&pending)?;
+            drop(connect(&pending.join("verified-snapshot.db"), &protected)?);
+            for sidecar in DATABASE_SIDECARS {
+                if exists(&self.directory.join(sidecar))? {
+                    return Err(Failure::OperationFailed);
+                }
+            }
+            replace_file(
+                &pending.join("verified-snapshot.db"),
+                &self.directory.join(DATABASE),
+            )?;
+            sync_directory(&pending)?;
+            Ok(())
+        })();
+        // Even when replacement reports a sync error, the durable marker determines which
+        // database/key pair is active. Never remove the pending key before this is resolved.
+        let swapped = !exists(&pending.join("verified-snapshot.db"))?;
+        self.finish_pending_restore()?;
+        if !swapped {
+            // Reopen the old pair so the caller can audit the failed attempt and continue.
+            let _ = self.status_result();
+            activation?;
+        }
+        self.status_result()
+    }
+
     pub fn initialize(&mut self) -> Result<()> {
         self.initialize_with_recovery(recovery::generate)
     }
@@ -540,6 +755,7 @@ impl Database {
         if self.connection.is_some() {
             return Ok(());
         }
+        self.finish_pending_restore()?;
         let final_path = self.directory.join(DATABASE);
         if exists(&final_path)? {
             return self.open();

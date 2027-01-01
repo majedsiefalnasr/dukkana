@@ -40,7 +40,17 @@ const resources = {
         ready: 'قاعدة البيانات جاهزة ومشفرة.',
         recovery_required: 'تحتاج قاعدة البيانات إلى الاستعادة أو التحقق.',
         initialize: 'إعداد قاعدة بيانات جديدة',
-        restorePending: 'استعادة نسخة احتياطية ستكون متاحة في مرحلة الاستعادة القادمة.',
+        restore: {
+          title: 'استعادة نسخة احتياطية',
+          warning:
+            'ستستبدل الاستعادة كل البيانات الحالية. ستخرج السجلات الأحدث من البيانات النشطة وستبقى فقط في نسخة الأمان الاحتياطية.',
+          archive: 'مسار ملف النسخة الاحتياطية',
+          key: 'مفتاح الاستعادة',
+          target: 'مسار مجلد نسخة الأمان (اختياري)',
+          confirm: 'أؤكد استبدال البيانات الحالية بالكامل.',
+          pending: 'جارٍ التحقق والاستعادة. يرجى الانتظار.',
+          cancel: 'إلغاء',
+        },
         showKey: 'عرض مفتاح الاستعادة للإعداد',
         saved: 'حفظت مفتاح استعادة البيانات في مكان آمن خارج هذا الجهاز.',
         confirm: 'تأكيد الحفظ',
@@ -80,8 +90,13 @@ const resources = {
           backup_target_unavailable: 'وجهة النسخ الاحتياطي غير متاحة أو لا يمكن الكتابة فيها.',
           backup_target_full: 'المساحة غير كافية على وجهة النسخ الاحتياطي.',
           backup_too_large: 'حجم قاعدة البيانات يتجاوز الحد المسموح به للنسخ الاحتياطي.',
-          backup_verification_failed: 'فشل التحقق من سلامة النسخة الاحتياطية ولم يتم اعتمادها.',
+          backup_verification_failed: 'مفتاح الاستعادة غير صحيح أو ملف النسخة تالف أو غير مكتمل أو غير مدعوم.',
           backup_in_progress: 'توجد عملية نسخ احتياطي أخرى قيد التنفيذ حالياً.',
+          restore_safety_backup_failed: 'فشل إنشاء نسخة الأمان الاحتياطية. لم يتم استبدال البيانات.',
+          restore_safety_backup_full:
+            'المساحة غير كافية لإنشاء نسخة الأمان الاحتياطية. تم الحفاظ على البيانات الحالية.',
+          restore_safety_backup_unavailable: 'وجهة نسخة الأمان الاحتياطية غير متاحة. تم الحفاظ على البيانات الحالية.',
+          restore_confirmation_required: 'يجب تأكيد استبدال البيانات الحالية.',
         },
       },
       backup: {
@@ -193,7 +208,17 @@ const resources = {
         ready: 'Database is ready and encrypted.',
         recovery_required: 'Database requires recovery or attention.',
         initialize: 'Set up a new database',
-        restorePending: 'Restoring a backup will be available in the upcoming Restore slice.',
+        restore: {
+          title: 'Restore Backup',
+          warning:
+            'Restore replaces all current data. Later records will leave the active database and remain only in the prior Safety Backup.',
+          archive: 'Backup file path',
+          key: 'Recovery Key',
+          target: 'Safety Backup folder (optional)',
+          confirm: 'I confirm full replacement of the current data.',
+          pending: 'Verifying and restoring. Please wait.',
+          cancel: 'Cancel',
+        },
         showKey: 'Show setup recovery key',
         saved: 'I saved my Data Recovery Key securely outside this device.',
         confirm: 'Confirm saved key',
@@ -234,8 +259,14 @@ const resources = {
           backup_target_unavailable: 'The backup destination is unavailable or not writable.',
           backup_target_full: 'There is not enough free space at the backup destination.',
           backup_too_large: 'The database exceeds the supported backup size limit.',
-          backup_verification_failed: 'Backup verification failed and the archive was not accepted.',
+          backup_verification_failed:
+            'The Recovery Key is incorrect or the Backup file is corrupt, incomplete, or unsupported.',
           backup_in_progress: 'Another backup operation is already in progress.',
+          restore_safety_backup_failed: 'Safety Backup failed. Current data was preserved.',
+          restore_safety_backup_full: 'There is insufficient space for the Safety Backup. Current data was preserved.',
+          restore_safety_backup_unavailable:
+            'The Safety Backup destination is unavailable. Current data was preserved.',
+          restore_confirmation_required: 'Confirm replacement of the current data.',
         },
       },
       backup: {

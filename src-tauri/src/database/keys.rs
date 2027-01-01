@@ -33,12 +33,12 @@ mod platform {
         set_generic_password(SERVICE, account(directory)?, key).map_err(|_| Failure::KeyUnavailable)
     }
 
-    #[cfg(test)]
-    pub(super) fn remove(directory: &Path) {
-        let _ = security_framework::passwords::delete_generic_password(
-            SERVICE,
-            account(directory).unwrap(),
-        );
+    pub(super) fn delete(directory: &Path) -> Result<()> {
+        match security_framework::passwords::delete_generic_password(SERVICE, account(directory)?) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == -25300 => Ok(()),
+            Err(_) => Err(Failure::KeyUnavailable),
+        }
     }
 }
 
@@ -112,16 +112,9 @@ mod platform {
     pub(super) fn store(directory: &Path, key: &Key) -> Result<()> {
         let mut key = Zeroizing::new(*key);
         let protected = protect(key.as_mut(), true)?;
-        // Only called for an empty, journal-free setup stage with no published key.
         // A partial pending blob is never loaded as an operating key.
         let pending = directory.join("protected-key.pending");
         let final_path = directory.join("protected-key.blob");
-        if final_path
-            .try_exists()
-            .map_err(|_| Failure::KeyUnavailable)?
-        {
-            return Err(Failure::KeyUnavailable);
-        }
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -132,12 +125,15 @@ mod platform {
             .and_then(|_| file.sync_all())
             .map_err(|_| Failure::KeyUnavailable)?;
         drop(file);
-        super::super::publish_file(&pending, &final_path).map_err(|_| Failure::KeyUnavailable)
+        super::super::replace_file(&pending, &final_path).map_err(|_| Failure::KeyUnavailable)
     }
 
-    #[cfg(test)]
-    pub(super) fn remove(directory: &Path) {
-        let _ = fs::remove_file(directory.join("protected-key.blob"));
+    pub(super) fn delete(directory: &Path) -> Result<()> {
+        match fs::remove_file(directory.join("protected-key.blob")) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(Failure::KeyUnavailable),
+        }
     }
 }
 
@@ -150,17 +146,33 @@ mod platform {
     pub(super) fn store(_: &Path, _: &Key) -> Result<()> {
         Err(Failure::KeyUnavailable)
     }
-    #[cfg(test)]
-    pub(super) fn remove(_: &Path) {}
+    pub(super) fn delete(_: &Path) -> Result<()> {
+        Err(Failure::KeyUnavailable)
+    }
 }
 
 pub(super) fn load(directory: &Path) -> Result<Zeroizing<Key>> {
     platform::load(directory)
 }
 pub(super) fn store(directory: &Path, key: &Key) -> Result<()> {
+    #[cfg(windows)]
+    if directory
+        .join("protected-key.blob")
+        .try_exists()
+        .map_err(|_| Failure::KeyUnavailable)?
+    {
+        return Err(Failure::KeyUnavailable);
+    }
     platform::store(directory, key)
+}
+
+pub(super) fn replace(directory: &Path, key: &Key) -> Result<()> {
+    platform::store(directory, key)
+}
+pub(super) fn delete(directory: &Path) -> Result<()> {
+    platform::delete(directory)
 }
 #[cfg(test)]
 pub(super) fn remove(directory: &Path) {
-    platform::remove(directory);
+    let _ = delete(directory);
 }

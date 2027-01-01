@@ -112,6 +112,33 @@ async fn database_confirm(app: tauri::AppHandle, saved: bool) -> database::Statu
     .unwrap_or_else(|reason| database::Status::RecoveryRequired { reason })
 }
 
+#[tauri::command]
+async fn restore_backup(
+    app: tauri::AppHandle,
+    archive_path: String,
+    recovery_key: String,
+    confirmed: bool,
+    safety_target: Option<String>,
+) -> Result<database::Status, database::Failure> {
+    let recovery_key = zeroize::Zeroizing::new(recovery_key);
+    let busy = Arc::clone(&app.state::<MaintenanceBusy>().0);
+    let _guard = try_acquire_busy(&busy)?;
+    database_operation(app, move |db| {
+        let target = safety_target
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        db.restore_backup(
+            &PathBuf::from(archive_path),
+            recovery_key,
+            confirmed,
+            target.as_deref(),
+        )
+    })
+    .await
+}
+
 #[derive(Clone, serde::Serialize)]
 struct BackupProgressEvent {
     stage: database::backup::BackupStage,
@@ -371,6 +398,7 @@ fn main() {
             shell_ready,
             server_status,
             database_status,
+            restore_backup,
             database_initialize,
             database_recovery_key,
             database_recovery_key_redisplay,

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { DatabaseSetupView } from './DatabaseSetup';
+import { RestorePanel } from './RestorePanel';
 import i18n from '../lib/i18n';
 import { getDirection, type AppLocale } from '../lib/locale';
 import type { DatabaseStatus, RecoveryKeyRedisplay } from '../lib/database-status';
@@ -40,7 +41,20 @@ describe('database setup view', () => {
     await i18n.changeLanguage(locale);
     const fresh = render(locale, { state: 'setup_required' });
     expect(fresh).toContain(`dir="${getDirection(locale)}"`);
-    expect(fresh).toContain(i18n.t('database.restorePending'));
+    expect(fresh).toContain(i18n.t('database.initialize'));
+    const noop = vi.fn();
+    const first = renderToStaticMarkup(
+      <RestorePanel existing={false} open onOpen={noop} onCancel={noop} onRestored={noop} />,
+    );
+    expect(first).toContain(i18n.t('database.restore.archive'));
+    expect(first).toContain('type="password"');
+    expect(first).not.toContain(i18n.t('database.restore.warning'));
+    const existing = renderToStaticMarkup(
+      <RestorePanel existing open onOpen={noop} onCancel={noop} onRestored={noop} />,
+    );
+    expect(existing).toContain(i18n.t('database.restore.warning'));
+    expect(existing).toContain(i18n.t('database.restore.confirm'));
+    expect(existing).toMatch(/<button[^>]* disabled=""/);
     const pending = render(locale, { state: 'confirmation_required' });
     expect(pending).toContain(i18n.t('database.lossRisk'));
     expect(pending).toContain(i18n.t('database.trust'));
