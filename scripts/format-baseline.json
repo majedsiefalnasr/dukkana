@@ -9,7 +9,6 @@
   "scripts/measure-report.mjs": "6a100abbfa7470c29c1429a7910e4292d3309f981cc5470409e90a46ede88623",
   "scripts/measure-report.test.mjs": "6511b28c4b0046ab1bf668b2450e4c4a56c96f0816e92784a7f2f8ee5e471527",
   "scripts/run-measure.mjs": "746e34118e3e2db8fc3d65b8c472c1db69276b6d8444f83de18efa676263d7b0",
-  "scripts/verify-release.mjs": "277e503fcb68066fe3ea605033c9242cce1d9742d7813a7b5f64c13e0c284adb",
   "src/components/ui/button.tsx": "3bbdbe3867f44d40c71d060406febf1f47d7ef9bd9c191146cb070a502a9d779",
   "src/index.css": "78f2cebb2e98cb68b0a2fcae026d19ca187daf5649787afb70075ad29798440a",
   "src/lib/format.ts": "1b7d783abc73f0bf3cf3bd3311826bd5fbff120f3853f02f8652d53653d0d3f0",

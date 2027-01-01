@@ -32,6 +32,8 @@ const resources = {
       },
       database: {
         label: 'قاعدة البيانات المحلية المحمية',
+        pending: 'جارٍ تنفيذ العملية…',
+        hideKey: 'إخفاء المفتاح',
         loading: 'جارٍ التحقق من قاعدة البيانات…',
         setup_required: 'تحتاج قاعدة البيانات إلى إعداد أولي.',
         confirmation_required: 'احفظ مفتاح استعادة البيانات قبل المتابعة.',
@@ -61,6 +63,8 @@ const resources = {
           schema_unsupported: 'إصدار بنية البيانات غير مدعوم. تحقق من إصدار دكانة.',
           migration_failed: 'توقف تحديث بنية البيانات. يلزم التحقق أو الاستعادة.',
           operation_failed: 'تعذر إكمال العملية. أعد التحقق.',
+          recovery_helper_unavailable:
+            'أداة إنشاء مفتاح الاستعادة المعتمدة غير متاحة. تحقق من تثبيت دكانة ثم أعد المحاولة.',
         },
       },
       meta: {
@@ -105,6 +109,8 @@ const resources = {
       },
       database: {
         label: 'Protected local database',
+        pending: 'Working…',
+        hideKey: 'Hide key',
         loading: 'Checking database…',
         setup_required: 'Database setup is required.',
         confirmation_required: 'Save your Data Recovery Key before continuing.',
@@ -134,6 +140,8 @@ const resources = {
           schema_unsupported: 'Unsupported database schema. Check the Dukkana version.',
           migration_failed: 'Schema migration stopped. Verification or recovery is required.',
           operation_failed: 'The operation failed. Check again.',
+          recovery_helper_unavailable:
+            'The verified recovery-key helper is unavailable. Check the Dukkana installation and retry.',
         },
       },
       meta: {

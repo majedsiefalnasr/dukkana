@@ -1,10 +1,9 @@
-// CI only: fetch the official age release for this machine, authenticate it before
-// anything in it runs, and scan it. Nothing here is packaged with the product.
+// Fetch and authenticate official age releases before execution or packaging.
 //   node scripts/provision-age.mjs provision <new-directory>
 //   node scripts/provision-age.mjs scan <same-directory> <log-file>
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const VERSION = 'v1.4.0';
@@ -67,17 +66,18 @@ const GOVULNCHECK = {
   sum: 'h1:iRXbH7VKDQgmgSut6EX60AYCaBK9i5DWWe7jpwj7QWw=',
 };
 
-const target = TARGETS[`${process.platform}-${process.arch}`];
-if (!target) throw new Error(`No pinned age release for ${process.platform}-${process.arch}`);
+const [action, directoryArgument, logArgument, scanTarget] = process.argv.slice(2);
+const targetName = (action === 'provision' ? logArgument : scanTarget) || `${process.platform}-${process.arch}`;
+const target = TARGETS[targetName];
+if (!target) throw new Error(`No pinned age release for ${targetName}`);
 const executable = (name) => (process.platform === 'win32' ? `${name}.exe` : name);
-
-const [action, directoryArgument, logArgument] = process.argv.slice(2);
+const targetExecutable = (name) => (target.goos === 'windows' ? `${name}.exe` : name);
 if (!directoryArgument) throw new Error('An output directory is required');
 const directory = resolve(directoryArgument);
 const tools = join(directory, 'tools');
 const binaries = target.commands.map(({ name, sha256 }) => ({
   name,
-  path: join(directory, 'age', executable(name)),
+  path: join(directory, 'age', targetExecutable(name)),
   hash: sha256,
 }));
 
@@ -155,6 +155,29 @@ function requireBuildInfo({ name, path }) {
   ]) {
     if (!fields.includes(expected)) throw new Error(`${name} build metadata lacks "${expected}"`);
   }
+  return fields;
+}
+
+// Collect notices from modules identified by the authenticated binary metadata.
+function dependencyNotices(fields) {
+  const modules = new Map();
+  for (const field of fields) {
+    if (!field.startsWith('dep ')) continue;
+    const [, name, version, sum] = field.split(' ');
+    if (!sum?.startsWith('h1:')) throw new Error(`Missing module checksum: ${name}`);
+    const module = `${name}@${version}`;
+    if (modules.has(module) && modules.get(module) !== sum) throw new Error(`Conflicting checksums: ${module}`);
+    modules.set(module, sum);
+  }
+  const notices = [];
+  for (const [module, sum] of modules) {
+    const downloaded = JSON.parse(runChecked('go', ['mod', 'download', '-json', module], { env: goEnvironment }));
+    if (downloaded.Sum !== sum) throw new Error(`Module sum mismatch: ${module}`);
+    notices.push(`\n--- ${module} ---\n`, readFileSync(join(downloaded.Dir, 'LICENSE'), 'utf8'));
+    const patents = join(downloaded.Dir, 'PATENTS');
+    if (existsSync(patents)) notices.push(readFileSync(patents, 'utf8'));
+  }
+  writeFileSync(join(directory, 'age', 'DEPENDENCY-NOTICES.txt'), notices.join('\n'), { flag: 'wx' });
 }
 
 function provision() {
@@ -176,14 +199,23 @@ function provision() {
 
   // Windows tar reads ZIP files. Git Bash puts a GNU tar that cannot in front of it.
   const tar = process.platform === 'win32' ? join(process.env.SystemRoot, 'System32', 'tar.exe') : '/usr/bin/tar';
-  runChecked(tar, ['-xf', archive, '-C', directory, ...binaries.map(({ name }) => `age/${executable(name)}`)]);
+  runChecked(tar, [
+    '-xf',
+    archive,
+    '-C',
+    directory,
+    ...binaries.map(({ name }) => `age/${targetExecutable(name)}`),
+    'age/LICENSE',
+  ]);
+  const fields = [];
   for (const binary of binaries) {
     if (!lstatSync(binary.path).isFile()) throw new Error(`${binary.path} is not a regular file`);
     requireHash(binary.path, binary.hash);
-    requireBuildInfo(binary);
+    fields.push(...requireBuildInfo(binary));
     console.log(`Verified executable: ${binary.name} ${binary.hash}`);
   }
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `age=${binaries[0].path}\n`);
+  if (logArgument) dependencyNotices(fields);
+  if (process.env.GITHUB_OUTPUT && !logArgument) appendFileSync(process.env.GITHUB_OUTPUT, `age=${binaries[0].path}\n`);
 }
 
 function scan(log) {

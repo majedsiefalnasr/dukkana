@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import {
+  applyCurrentDatabaseReply,
   confirmDatabase,
   initializeDatabase,
   loadDatabaseStatus,
@@ -10,7 +11,7 @@ import {
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn() }));
 const native = vi.mocked(invoke);
-const syntheticKey = 'a'.repeat(64);
+const syntheticKey = 'AGE-SECRET-KEY-PQ-1' + 'Q'.repeat(52) + 'AE0WQE';
 
 describe('database status IPC', () => {
   it('allows only validated fields, excluding secrets', () => {
@@ -53,7 +54,22 @@ describe('database status IPC', () => {
     native.mockRejectedValueOnce('operation_failed');
     expect(await loadRecoveryKey()).toBeNull();
   });
+  it('ignores a delayed secret after leaving the view', async () => {
+    let resolve!: (key: string) => void;
+    const pending = new Promise<string>((done) => {
+      resolve = done;
+    });
+    const request = { current: 0 };
+    const apply = vi.fn();
+    const reply = applyCurrentDatabaseReply(request, pending, apply);
+    request.current++;
+    resolve(syntheticKey);
+    await reply;
+    expect(apply).not.toHaveBeenCalled();
+  });
   it('rejects malformed key replies and hides native error payloads', async () => {
+    native.mockResolvedValueOnce(syntheticKey.slice(0, -1) + 'P');
+    expect(await loadRecoveryKey()).toBeNull();
     native.mockResolvedValueOnce({ key: syntheticKey });
     expect(await loadRecoveryKey()).toBeNull();
     native.mockRejectedValueOnce(syntheticKey);

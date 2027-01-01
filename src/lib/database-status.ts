@@ -13,6 +13,7 @@ const reasons = [
   'schema_unsupported',
   'migration_failed',
   'operation_failed',
+  'recovery_helper_unavailable',
 ] as const;
 type Reason = (typeof reasons)[number];
 export type DatabaseStatus =
@@ -52,11 +53,45 @@ export const loadDatabaseStatus = () => statusCommand('database_status');
 export const initializeDatabase = () => statusCommand('database_initialize');
 export const confirmDatabase = (saved: boolean) =>
   saved ? statusCommand('database_confirm', { saved }) : Promise.resolve(unavailable);
+export function validRecoveryKey(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}$/.test(value))
+    return false;
+  const alphabet = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  const hrp = 'age-secret-key-pq-';
+  const bytes = [...hrp].map((char) => char.charCodeAt(0));
+  const values = [
+    ...bytes.map((byte) => byte >> 5),
+    0,
+    ...bytes.map((byte) => byte & 31),
+    ...[...value.slice(19).toLowerCase()].map((char) => alphabet.indexOf(char)),
+  ];
+  let checksum = 1;
+  for (const digit of values) {
+    const top = checksum >>> 25;
+    checksum = ((checksum & 0x1ffffff) << 5) ^ digit;
+    [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].forEach((generator, index) => {
+      if ((top >>> index) & 1) checksum ^= generator;
+    });
+  }
+  return checksum === 1;
+}
+
 export async function loadRecoveryKey(): Promise<string | null> {
   try {
     const value: unknown = isTauri() ? await invoke('database_recovery_key') : null;
-    return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value) ? value : null;
+    return validRecoveryKey(value) ? value : null;
   } catch {
     return null;
   }
+}
+
+// Ignore a native reply after a setup view has been hidden, replaced or unmounted.
+export async function applyCurrentDatabaseReply<T>(
+  request: { current: number },
+  pending: Promise<T>,
+  apply: (value: T) => void,
+): Promise<void> {
+  const ticket = ++request.current;
+  const result = await pending;
+  if (ticket === request.current) apply(result);
 }

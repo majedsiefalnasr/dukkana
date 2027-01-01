@@ -22,6 +22,8 @@ rusqlite = { version = "=0.43.0", features = ["bundled-sqlcipher-vendored-openss
 rusqlite_migration = "=2.9.0"
 getrandom = "0.4"
 zeroize = "1"
+sha2 = "=0.10.9"
+tauri-plugin-single-instance = "2"
 
 [dev-dependencies]
 age = "=0.11.3"
@@ -38,6 +40,7 @@ webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
 ] }

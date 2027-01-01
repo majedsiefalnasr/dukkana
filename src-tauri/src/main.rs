@@ -97,6 +97,31 @@ fn shell_ready(app: tauri::AppHandle) {
     }
 }
 
+#[cfg(feature = "desktop-e2e")]
+#[tauri::command]
+fn e2e_minimize(app: tauri::AppHandle) -> Result<(), String> {
+    app.get_webview_window("main")
+        .ok_or_else(|| "window unavailable".to_owned())?
+        .minimize()
+        .map_err(|_| "minimize failed".to_owned())
+}
+
+#[cfg(feature = "desktop-e2e")]
+#[tauri::command]
+fn e2e_window_state(app: tauri::AppHandle) -> Result<(bool, bool), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "window unavailable".to_owned())?;
+    Ok((
+        window
+            .is_minimized()
+            .map_err(|_| "window unavailable".to_owned())?,
+        window
+            .is_focused()
+            .map_err(|_| "window unavailable".to_owned())?,
+    ))
+}
+
 fn main() {
     let started = Instant::now();
     let options = measure::Options::from_args(std::env::args_os()).unwrap_or_else(|reason| {
@@ -104,7 +129,14 @@ fn main() {
         std::process::exit(2);
     });
 
-    let builder = tauri::Builder::default();
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }));
     #[cfg(feature = "desktop-e2e")]
     let builder = {
         let mut builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
@@ -165,6 +197,10 @@ fn main() {
             database_initialize,
             database_recovery_key,
             database_confirm,
+            #[cfg(feature = "desktop-e2e")]
+            e2e_minimize,
+            #[cfg(feature = "desktop-e2e")]
+            e2e_window_state,
             measure::measure_requested,
             measure::measure_ready,
             measure::measure_idle_memory,
@@ -172,6 +208,9 @@ fn main() {
             measure::measure_failed
         ])
         .setup(|app| {
+            if let Ok(directory) = app.path().resource_dir() {
+                database::set_resource_directory(directory);
+            }
             let server = match tauri::async_runtime::block_on(server::Server::start()) {
                 Ok(server) => Some(server),
                 Err(error) => {

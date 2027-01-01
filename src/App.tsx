@@ -224,7 +224,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
                 </div>
               </dl>
             </motion.div>
-            <DatabaseSetup />
+            <DatabaseSetup key={activeView} />
           </main>
         </div>
       </div>

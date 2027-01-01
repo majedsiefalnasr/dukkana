@@ -112,14 +112,27 @@ mod platform {
     pub(super) fn store(directory: &Path, key: &Key) -> Result<()> {
         let mut key = Zeroizing::new(*key);
         let protected = protect(key.as_mut(), true)?;
+        // Only called for an empty, journal-free setup stage with no published key.
+        // A partial pending blob is never loaded as an operating key.
+        let pending = directory.join("protected-key.pending");
+        let final_path = directory.join("protected-key.blob");
+        if final_path
+            .try_exists()
+            .map_err(|_| Failure::KeyUnavailable)?
+        {
+            return Err(Failure::KeyUnavailable);
+        }
         let mut file = fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
-            .open(directory.join("protected-key.blob"))
+            .create(true)
+            .truncate(true)
+            .open(&pending)
             .map_err(|_| Failure::KeyUnavailable)?;
         file.write_all(&protected)
             .and_then(|_| file.sync_all())
-            .map_err(|_| Failure::KeyUnavailable)
+            .map_err(|_| Failure::KeyUnavailable)?;
+        drop(file);
+        super::super::publish_file(&pending, &final_path).map_err(|_| Failure::KeyUnavailable)
     }
 
     #[cfg(test)]

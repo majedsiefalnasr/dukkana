@@ -13,18 +13,28 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-For a native release build use `pnpm tauri build`. On macOS, install both Rust Apple targets and use `pnpm tauri build --target universal-apple-darwin` for a universal build. See [ADR 0004](docs/adr/0004-m0-ci-and-measurement.md) for the M0 checks and build policy.
+For a native release build, install pinned Go (`1.27.5`), provision the authenticated `age` resources into a fresh directory, build with the generated resource config, and verify the packaged bytes:
+
+```sh
+node scripts/bundle-age.mjs /path/to/new-age-bundle native
+pnpm tauri build --config /path/to/new-age-bundle/tauri.age.conf.json
+node scripts/bundle-age.mjs /path/to/new-age-bundle verify src-tauri/target/release/bundle/macos/Dukkana.app/Contents/Resources
+```
+
+On Windows, install the generated NSIS bundle (e.g. `src-tauri/target/release/bundle/nsis/*.exe`) and pass the installation directory to `bundle-age.mjs verify`. On macOS, install both Rust Apple targets, pass `universal` instead of `native` to `scripts/bundle-age.mjs`, and build with `pnpm tauri build --config /path/to/new-age-bundle/tauri.age.conf.json --target universal-apple-darwin --bundles app`. See [ADR 0004](docs/adr/0004-m0-ci-and-measurement.md) for the M0 checks and build policy.
 
 ## Desktop checks
 
-The pull-request workflow runs WebdriverIO against a separate, feature-enabled native executable (Windows WebView2 and macOS WKWebView), not against a browser or the distributed application. It uses the embedded W3C driver directly. To reproduce on an interactive desktop:
+The pull-request workflow runs WebdriverIO against a separate, feature-enabled native executable (Windows WebView2 and macOS WKWebView), not against a browser or the distributed application. It uses the embedded W3C driver directly. To reproduce on an interactive desktop (with a fresh `age` staging directory from `scripts/bundle-age.mjs`):
 
 ```sh
-pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.e2e.conf.json
-node scripts/desktop-e2e.mjs src-tauri/target/release/dukkana
+node scripts/bundle-age.mjs /path/to/new-age-bundle native
+pnpm tauri build --features desktop-e2e --config src-tauri/tauri.e2e.conf.json --config /path/to/new-age-bundle/tauri.age.conf.json --bundles app
+node scripts/bundle-age.mjs /path/to/new-age-bundle verify src-tauri/target/release/bundle/macos/Dukkana.app/Contents/Resources
+node scripts/desktop-e2e.mjs src-tauri/target/release/bundle/macos/Dukkana.app/Contents/MacOS/dukkana
 ```
 
-Use `dukkana.exe` on Windows. The test build uses an isolated application identifier and refuses to overwrite an existing test preference directory. Do not distribute it: the embedded server listens on loopback when `TAURI_WEBDRIVER_PORT` is set. The regular release excludes the optional driver; CI checks the release dependency graph and scans the shipped executable for the pinned driver's environment and route markers, with the feature-enabled build as a positive control. A real `--measure` run must report release and native architecture labels, at least 30 seconds of idle, a nonempty motion sample while visible, and measured Windows private working set (macOS physical footprint is explicitly unavailable). Measurements are contract checks, not performance gates.
+On Windows, build with `--bundles nsis`, install the generated `.exe` into a clean directory, verify that directory with `scripts/bundle-age.mjs ... verify`, and pass the installed `dukkana.exe` to `scripts/desktop-e2e.mjs`. The test build uses an isolated application identifier and refuses to overwrite an existing test preference directory. Do not distribute it: the embedded server listens on loopback when `TAURI_WEBDRIVER_PORT` is set. The regular release excludes the optional driver; CI checks the release dependency graph and scans the shipped executable for the pinned driver's environment and route markers, with the feature-enabled build as a positive control. A real `--measure` run must report release and native architecture labels, at least 30 seconds of idle, a nonempty motion sample while visible, and measured Windows private working set (macOS physical footprint is explicitly unavailable). Measurements are contract checks, not performance gates.
 
 The suite checks Latin digits in both languages, the actual runner language and the webview's native reduced-motion media query. Each CI runner also launches the test executable with two independent simulations:
 

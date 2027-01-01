@@ -5,8 +5,14 @@ import i18n from '../lib/i18n';
 import { getDirection, type AppLocale } from '../lib/locale';
 import type { DatabaseStatus } from '../lib/database-status';
 
-const syntheticKey = 'c'.repeat(64);
-function render(locale: AppLocale, status: DatabaseStatus, recoveryKey: string | null = null, saved = false) {
+const syntheticKey = 'AGE-SECRET-KEY-PQ-1' + 'Q'.repeat(58);
+function render(
+  locale: AppLocale,
+  status: DatabaseStatus,
+  recoveryKey: string | null = null,
+  saved = false,
+  busy = false,
+) {
   const noop = vi.fn();
   return renderToStaticMarkup(
     <div dir={getDirection(locale)}>
@@ -14,8 +20,9 @@ function render(locale: AppLocale, status: DatabaseStatus, recoveryKey: string |
         status={status}
         recoveryKey={recoveryKey}
         saved={saved}
-        busy={false}
+        busy={busy}
         onSaved={noop}
+        onHide={noop}
         onReveal={noop}
         onInitialize={noop}
         onConfirm={noop}
@@ -42,6 +49,16 @@ describe('database setup view', () => {
     expect(revealed).toMatch(/<button[^>]* disabled=""/);
     const confirmed = render(locale, { state: 'confirmation_required' }, syntheticKey, true);
     expect(confirmed).not.toMatch(/<button[^>]* disabled=""/);
+  });
+  it('shows progress without a reveal action or stale alert', async () => {
+    await i18n.changeLanguage('en');
+    const confirming = render('en', { state: 'confirmation_required' }, syntheticKey, true, true);
+    expect(confirming).toContain('aria-busy="true"');
+    expect(confirming).toContain(i18n.t('database.pending'));
+    expect(confirming).not.toContain(syntheticKey);
+    expect(confirming).not.toContain('database-reveal');
+    const retry = render('en', { state: 'recovery_required', reason: 'key_denied' }, null, false, true);
+    expect(retry).not.toContain('role="alert"');
   });
   it.each(['ar', 'en'] as const)('never renders a stale secret in ready and recovery states in %s', async (locale) => {
     await i18n.changeLanguage(locale);

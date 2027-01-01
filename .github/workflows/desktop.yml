@@ -77,7 +77,7 @@ jobs:
                 .github/workflows/desktop.yml) rust=true; release=true; macos_release=true; e2e=true; tests=all; continue ;;
                 src-tauri/*.rs) rust=true; release=true; macos_release=true; e2e=true; continue ;;
                 src-tauri/*) release=true; macos_release=true; continue ;;
-                scripts/provision-age.mjs) rust=true; e2e=true ;;
+                scripts/provision-age.mjs|scripts/bundle-age.mjs) rust=true; release=true; macos_release=true; e2e=true ;;
                 scripts/smoke-app.mjs|scripts/verify-release.mjs|scripts/measure-report.mjs)
                   release=true; macos_release=true ;;
                 scripts/*.mjs|src/*.test.*|src/*.spec.*) ;;
@@ -129,19 +129,41 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: clippy
       - run: pnpm install --frozen-lockfile
+      - name: Use Strawberry Perl for Windows OpenSSL builds
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Strawberry\perl\bin\perl.exe')) {
+            choco install strawberryperl --no-progress --yes
+          }
+          'C:\Strawberry\perl\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & 'C:\Strawberry\perl\bin\perl.exe' --version
       - name: Lint Rust when Rust sources changed
         if: needs.quality.outputs.rust == 'true'
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
-      - run: pnpm tauri build --config src-tauri/tauri.ci.conf.json --target x86_64-pc-windows-msvc --bundles nsis
-      - name: Launch Windows x64 release app
-        run: node scripts/smoke-app.mjs src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
-      - name: Validate Windows release measurement and driver exclusion
-        run: node scripts/verify-release.mjs src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Provision and scan official age resources
+        shell: bash
+        run: node scripts/bundle-age.mjs "$RUNNER_TEMP/age-bundle" native
+      - run: pnpm tauri build --config src-tauri/tauri.ci.conf.json --config "$env:RUNNER_TEMP/age-bundle/tauri.age.conf.json" --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Install and verify Windows x64 release app and resources
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | Select-Object -First 1
+          $installed = "$env:RUNNER_TEMP\dukkana-release"
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installed" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          node scripts/bundle-age.mjs "$env:RUNNER_TEMP/age-bundle" verify "$installed"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/smoke-app.mjs "$installed\dukkana.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-release.mjs "$installed\dukkana.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
           path: |
-            src-tauri/target/x86_64-pc-windows-msvc/release/dukkana.exe
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
             measure-run.json
           retention-days: 7
@@ -164,7 +186,15 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build --config src-tauri/tauri.ci.conf.json --target universal-apple-darwin --bundles app
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Provision and scan both official age architectures
+        run: node scripts/bundle-age.mjs "$RUNNER_TEMP/age-bundle" universal
+      - run: pnpm tauri build --config src-tauri/tauri.ci.conf.json --config "$RUNNER_TEMP/age-bundle/tauri.age.conf.json" --target universal-apple-darwin --bundles app
+      - name: Verify packaged age bytes and notices before release
+        run: node scripts/bundle-age.mjs "$RUNNER_TEMP/age-bundle" verify src-tauri/target/universal-apple-darwin/release/bundle/macos/Dukkana.app/Contents/Resources
       - name: Package universal app preserving permissions and bundle structure
         run: |
           cd src-tauri/target/universal-apple-darwin/release/bundle/macos
@@ -232,9 +262,9 @@ jobs:
           - runner: windows-2025
             binary: src-tauri/target/release/dukkana.exe
           - runner: macos-15
-            binary: src-tauri/target/release/dukkana
+            binary: src-tauri/target/release/bundle/macos/Dukkana.app/Contents/MacOS/dukkana
           - runner: macos-15-intel
-            binary: src-tauri/target/release/dukkana
+            binary: src-tauri/target/release/bundle/macos/Dukkana.app/Contents/MacOS/dukkana
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -248,11 +278,8 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@1.101.0
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build --no-bundle --features desktop-e2e --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.e2e.conf.json
-      - name: Verify native shell, simulated offline and both motion preferences
-        run: node scripts/desktop-e2e.mjs ${{ matrix.binary }}
       - name: Use Strawberry Perl for Windows OpenSSL builds
-        if: matrix.runner == 'windows-2025' && needs.quality.outputs.rust == 'true'
+        if: matrix.runner == 'windows-2025'
         shell: pwsh
         run: |
           if (-not (Test-Path 'C:\Strawberry\perl\bin\perl.exe')) {
@@ -260,11 +287,46 @@ jobs:
           }
           'C:\Strawberry\perl\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & 'C:\Strawberry\perl\bin\perl.exe' --version
+      - name: Install pinned Go for age verification tools
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Authenticate official age release before execution
+        id: age
+        shell: bash
+        run: node scripts/provision-age.mjs provision "$RUNNER_TEMP/verified-age"
+      - name: Provision and scan bundled age resources
+        shell: bash
+        run: node scripts/bundle-age.mjs "$RUNNER_TEMP/age-bundle" native
+      - name: Build macOS E2E bundle
+        if: matrix.runner != 'windows-2025'
+        run: pnpm tauri build --features desktop-e2e --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.e2e.conf.json --config "$RUNNER_TEMP/age-bundle/tauri.age.conf.json" --bundles app
+      - name: Build and install Windows E2E bundle
+        if: matrix.runner == 'windows-2025'
+        shell: pwsh
+        run: |
+          pnpm tauri build --features desktop-e2e --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.e2e.conf.json --config "$env:RUNNER_TEMP/age-bundle/tauri.age.conf.json" --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          $installed = "$env:RUNNER_TEMP\dukkana-e2e"
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installed" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          node scripts/bundle-age.mjs "$env:RUNNER_TEMP/age-bundle" verify "$installed"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/desktop-e2e.mjs "$installed\dukkana.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify native macOS bundle setup and shell
+        if: matrix.runner != 'windows-2025'
+        run: |
+          node scripts/bundle-age.mjs "$RUNNER_TEMP/age-bundle" verify src-tauri/target/release/bundle/macos/Dukkana.app/Contents/Resources
+          node scripts/desktop-e2e.mjs ${{ matrix.binary }}
       - name: Execute native Rust tests and record linked engine evidence
         if: needs.quality.outputs.rust == 'true'
         shell: bash
         env:
           DUKKANA_PORTABLE_EXPORT_DIR: ${{ runner.temp }}/portable-fixture
+          DUKKANA_VERIFIED_AGE: ${{ steps.age.outputs.age }}
         run: |
           set -euo pipefail
           if [[ "${{ matrix.runner }}" == "windows-2025" ]]; then
@@ -294,17 +356,6 @@ jobs:
             ${{ runner.temp }}/portable-fixture/synthetic.identity
           retention-days: 1
           if-no-files-found: error
-      - name: Install pinned Go for age verification tools
-        if: needs.quality.outputs.rust == 'true'
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version: 1.27.5
-          cache: false
-      - name: Authenticate official age release before execution
-        if: needs.quality.outputs.rust == 'true'
-        id: age
-        shell: bash
-        run: node scripts/provision-age.mjs provision "$RUNNER_TEMP/verified-age"
       - name: Require official age candidate test and export PQ fixture
         if: needs.quality.outputs.rust == 'true'
         shell: bash
