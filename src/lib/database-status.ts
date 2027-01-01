@@ -14,8 +14,12 @@ const reasons = [
   'migration_failed',
   'operation_failed',
   'recovery_helper_unavailable',
+  'backup_target_unavailable',
+  'backup_target_full',
+  'backup_too_large',
+  'backup_verification_failed',
 ] as const;
-type Reason = (typeof reasons)[number];
+export type Reason = (typeof reasons)[number];
 export type DatabaseStatus =
   | { state: 'loading' | 'setup_required' | 'confirmation_required' }
   | { state: 'ready'; databaseId: string; schemaVersion: number }
