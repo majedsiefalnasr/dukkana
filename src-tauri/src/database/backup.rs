@@ -105,6 +105,18 @@ pub fn is_automatic_backup_filename(file_name: &str, database_id: &str) -> bool 
         .is_some_and(is_timestamp_and_suffix)
 }
 
+/// Returns true only for the unfinished form of a Backup of `database_id`, of any kind.
+fn is_partial_backup_filename(file_name: &str, database_id: &str) -> bool {
+    file_name
+        .strip_prefix(".dukkana-backup-")
+        .and_then(|value| value.strip_suffix(".age.partial"))
+        .and_then(|value| value.strip_suffix(&format!("-{}", database_tag(database_id))))
+        .and_then(|value| value.split_once('-'))
+        .is_some_and(|(kind, rest)| {
+            matches!(kind, "manual" | "safety" | "automatic") && is_timestamp_and_suffix(rest)
+        })
+}
+
 /// Strictly matches `YYYYMMDDTHHMMSSZ-<8-lowercase-hex>` with a real calendar date and time.
 fn is_timestamp_and_suffix(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -293,6 +305,62 @@ impl StagingGuard {
 impl Drop for StagingGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Matches `<prefix><16 lowercase hex><suffix>`, the form of this module's temporary names.
+fn is_temporary_name(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|value| value.strip_suffix(suffix))
+        .is_some_and(|value| {
+            value.len() == 16
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+/// Removes staging directories and settings files abandoned by an abrupt exit (story 50). Call
+/// only right after taking ownership of `db_directory`, when none can be in use. Best effort:
+/// links are never followed and a failure does not block opening the database.
+pub(super) fn remove_abandoned_staging(db_directory: &Path) {
+    let Ok(entries) = fs::read_dir(db_directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        let (Some(name), Ok(metadata)) = (name.to_str(), fs::symlink_metadata(&path)) else {
+            continue;
+        };
+        if is_link(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() && is_temporary_name(name, "backup-stage-", "") {
+            let _ = fs::remove_dir_all(&path);
+        } else if metadata.is_file()
+            && is_temporary_name(name, &format!(".{AUTOMATIC_SETTINGS_FILE}."), ".tmp")
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// Removes this database's unfinished archives abandoned by an abrupt exit. The folder may be
+/// shared, so every other file is left alone. Best effort, and links are never followed.
+fn remove_abandoned_partials(target_dir: &Path, database_id: &str) {
+    let Ok(entries) = fs::read_dir(target_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        if name
+            .to_str()
+            .is_some_and(|name| is_partial_backup_filename(name, database_id))
+            && fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.is_file() && !is_link(&metadata))
+        {
+            let _ = fs::remove_file(&path);
+        }
     }
 }
 
@@ -1057,6 +1125,9 @@ fn create_inner(
         )
         .map_err(|_| Failure::DatabaseInvalid)?;
     recovery::verify_binding(&recovery_identity, &recovery_recipient)?;
+
+    // Backups of one `Database` never overlap, so any partial file of ours here is abandoned.
+    remove_abandoned_partials(&canonical_target, &database_id);
 
     let created_at = utc_now(db)?;
     let mut id_bytes = [0u8; 4];
@@ -2251,6 +2322,137 @@ mod tests {
         assert!(untagged.exists());
         assert_eq!(count_automatic_backups(&target_dir, &first_id), 7);
         assert_eq!(count_automatic_backups(&target_dir, &second_id), 7);
+    }
+
+    #[test]
+    fn taking_ownership_removes_only_abandoned_staging() {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("synthetic-outside");
+        fs::write(&outside_file, b"untouched").unwrap();
+
+        let stage = path.join("backup-stage-0123456789abcdef");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("verify-in-0123456789abcdef.age"), b"synthetic").unwrap();
+        let settings_temp = path.join(".backup-settings.json.0123456789abcdef.tmp");
+        fs::write(&settings_temp, b"synthetic").unwrap();
+
+        let kept_files = [
+            "backup-stage-fedcba9876543210",
+            "backup-settings.json",
+            ".backup-settings.json.tmp",
+            ".backup-settings.json.ABCDEF0123456789.tmp",
+            ".other.json.0123456789abcdef.tmp",
+        ];
+        for name in kept_files {
+            fs::write(path.join(name), b"synthetic").unwrap();
+        }
+        let kept_directories = [
+            "backup-stage-notes",
+            "backup-stage-0123456789abcdef0",
+            ".backup-settings.json.fedcba9876543210.tmp",
+            "restore.pending",
+        ];
+        for name in kept_directories {
+            fs::create_dir(path.join(name)).unwrap();
+            fs::write(path.join(name).join("inner"), b"synthetic").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(outside.path(), stage.join("link")).unwrap();
+            symlink(outside.path(), path.join("backup-stage-aaaaaaaaaaaaaaaa")).unwrap();
+            symlink(
+                &outside_file,
+                path.join(".backup-settings.json.aaaaaaaaaaaaaaaa.tmp"),
+            )
+            .unwrap();
+        }
+
+        let owner = Database::acquire(&path).unwrap();
+        assert!(!stage.exists());
+        assert!(!settings_temp.exists());
+        for name in kept_files {
+            assert!(path.join(name).is_file(), "{name}");
+        }
+        for name in kept_directories {
+            assert!(path.join(name).join("inner").is_file(), "{name}");
+        }
+        assert_eq!(fs::read(&outside_file).unwrap(), b"untouched");
+        #[cfg(unix)]
+        for name in [
+            "backup-stage-aaaaaaaaaaaaaaaa",
+            ".backup-settings.json.aaaaaaaaaaaaaaaa.tmp",
+        ] {
+            assert!(path.join(name).is_symlink(), "{name}");
+        }
+
+        // Staging of a running owner is never touched by a second instance.
+        let in_use = StagingGuard::create(&path).unwrap();
+        assert!(matches!(
+            Database::acquire(&path),
+            Err(Failure::AlreadyOwned)
+        ));
+        assert!(in_use.path().is_dir());
+        drop(owner);
+    }
+
+    #[test]
+    fn new_backup_removes_only_its_own_abandoned_partial_files() {
+        let scratch = Scratch::new();
+        let target = tempfile::tempdir().unwrap();
+        let target_dir = target.path().canonicalize().unwrap();
+        let (mut db, _, database_id) = setup_ready_db(&scratch);
+        let tag = database_tag(&database_id);
+        let abandoned = ["manual", "safety", "automatic"].map(|kind| {
+            target_dir.join(format!(
+                ".dukkana-backup-{kind}-20270101T120000Z-deadbeef-{tag}.age.partial"
+            ))
+        });
+        let finished = target_dir.join(format!(
+            "dukkana-backup-manual-20270101T120000Z-deadbeef-{tag}.age"
+        ));
+        let mut kept = vec![finished];
+        kept.extend(
+            [
+                format!(".dukkana-backup-manual-20270101T120000Z-deadbeef-{TAG_A}.age.partial"),
+                ".dukkana-backup-manual-20270101T120000Z-deadbeef.age.partial".to_owned(),
+                format!(".dukkana-backup-other-20270101T120000Z-deadbeef-{tag}.age.partial"),
+                format!(".dukkana-backup-manual-20270229T120000Z-deadbeef-{tag}.age.partial"),
+                format!("dukkana-backup-manual-20270101T120000Z-deadbeef-{tag}.age.partial"),
+                format!(".dukkana-backup-manual-20270101T120000Z-deadbeef-{tag}.age.partial.txt"),
+            ]
+            .map(|name| target_dir.join(name)),
+        );
+        for path in abandoned.iter().chain(&kept) {
+            fs::write(path, b"synthetic").unwrap();
+        }
+        let directory = target_dir.join(format!(
+            ".dukkana-backup-manual-20270101T120000Z-aaaaaaaa-{tag}.age.partial"
+        ));
+        fs::create_dir(&directory).unwrap();
+        #[cfg(unix)]
+        let link = {
+            let link = target_dir.join(format!(
+                ".dukkana-backup-manual-20270101T120000Z-bbbbbbbb-{tag}.age.partial"
+            ));
+            std::os::unix::fs::symlink(&kept[0], &link).unwrap();
+            link
+        };
+
+        // Looking at the folder is not enough; only a new Backup there cleans it.
+        db.backup_status(&target_dir).unwrap();
+        assert!(abandoned.iter().all(|path| path.exists()));
+        let record = db.create_manual_backup(Some(&target_dir), |_| {}).unwrap();
+        assert!(record.path.exists());
+        assert!(abandoned.iter().all(|path| !path.exists()));
+        for path in &kept {
+            assert_eq!(fs::read(path).unwrap(), b"synthetic", "{path:?}");
+        }
+        assert!(directory.is_dir());
+        #[cfg(unix)]
+        assert!(link.is_symlink());
     }
 
     #[test]

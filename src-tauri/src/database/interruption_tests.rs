@@ -671,10 +671,9 @@ fn interrupted_exceptional_restore_keeps_the_old_files_or_completes() {
                 "{fault}"
             );
             let mut after = files(&directory);
-            // An abrupt exit can leave the encrypted verification stage behind.
             // `-shm` is SQLite's rebuildable index; reopening the damaged database rewrites it.
-            after
-                .retain(|name, _| !name.starts_with("backup-stage-") && name != "protected.db-shm");
+            // The encrypted stage abandoned by the abrupt exit must already be gone.
+            after.remove("protected.db-shm");
             let mut before = before.clone();
             before.remove("protected.db-shm");
             let differs: Vec<&String> = after

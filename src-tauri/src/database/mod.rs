@@ -472,6 +472,7 @@ impl Database {
             std::fs::TryLockError::WouldBlock => Failure::AlreadyOwned,
             _ => Failure::StorageUnavailable,
         })?;
+        backup::remove_abandoned_staging(&directory);
         Ok(Self {
             directory,
             connection: None,
