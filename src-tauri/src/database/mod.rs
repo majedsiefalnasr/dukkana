@@ -1,11 +1,24 @@
 //! Local database ownership and setup lifecycle. Only IPC setup explicitly returns a recovery key.
+/// Test-only abrupt process exit at a durable boundary. Expands to nothing in release builds.
+macro_rules! fault_point {
+    ($name:literal) => {
+        #[cfg(test)]
+        if std::env::var("DUKKANA_TEST_FAULT").as_deref() == Ok($name) {
+            std::process::exit(86);
+        }
+    };
+}
+
 pub mod backup;
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod interruption_tests;
 mod keys;
 mod migrations;
+mod preservation;
 mod recovery;
 use migrations::{validate_schema, SCHEMA_VERSION};
 pub use recovery::set_resource_directory;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{config::DbConfig, Connection, OpenFlags};
 use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
@@ -28,6 +41,19 @@ const DATABASE_SIDECARS: [&str; 3] = [
     "protected.db-journal",
 ];
 const STAGING: &str = "initializing.db";
+/// Files that must never be replayed onto, or left beside, an exceptionally restored database.
+const STALE_FILES: [&str; 8] = [
+    "protected.db-wal",
+    "protected.db-shm",
+    "protected.db-journal",
+    STAGING,
+    "initializing.db-wal",
+    "initializing.db-shm",
+    "initializing.db-journal",
+    "initializing.pending",
+];
+/// DPAPI keeps the operating key beside the database; elsewhere these never exist.
+const WINDOWS_KEY_FILES: [&str; 2] = ["protected-key.blob", "protected-key.pending"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +80,9 @@ pub enum Failure {
     RestoreSafetyBackupFull,
     RestoreSafetyBackupUnavailable,
     RestoreConfirmationRequired,
+    RestorePreservationFailed,
+    RestorePreservationFull,
+    RestorePreservationUnavailable,
 }
 
 #[derive(Clone, Serialize)]
@@ -144,6 +173,9 @@ fn check_orphaned_database(directory: &Path) -> Result<()> {
 fn connect(path: &Path, key: &Key) -> Result<Connection> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|_| Failure::DatabaseInvalid)?;
+    // A rejected open must leave the WAL untouched. A verified open re-enables checkpointing.
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map_err(|_| Failure::OperationFailed)?;
     db.key(None::<&str>, key, false)
         .map_err(|_| Failure::KeyInvalid)?;
     for pragma in [
@@ -239,6 +271,78 @@ pub(super) fn replace_file(from: &Path, to: &Path) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// Moves stale files into the pending directory so SQLite cannot replay them after the swap.
+fn set_aside_stale_files(directory: &Path, pending: &Path) -> Result<()> {
+    for name in STALE_FILES {
+        let from = directory.join(name);
+        match fs::symlink_metadata(&from) {
+            Ok(_) => publish_file(&from, &pending.join(format!("stale-{name}")))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err(Failure::StorageUnavailable),
+        }
+    }
+    sync_directory(pending)?;
+    sync_directory(directory)
+}
+
+/// Undoes `set_aside_stale_files` when the database was never swapped.
+fn return_stale_files(directory: &Path, pending: &Path) -> Result<()> {
+    for name in STALE_FILES {
+        let from = pending.join(format!("stale-{name}"));
+        if exists(&from)? {
+            replace_file(&from, &directory.join(name))?;
+        }
+    }
+    sync_directory(pending)
+}
+
+fn same_contents(left: &Path, right: &Path) -> Result<bool> {
+    let open = |path: &Path| File::open(path).map_err(|_| Failure::StorageUnavailable);
+    let (mut left, mut right) = (open(left)?, open(right)?);
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    loop {
+        first.clear();
+        second.clear();
+        (&mut left)
+            .take(65_536)
+            .read_to_end(&mut first)
+            .and_then(|_| (&mut right).take(65_536).read_to_end(&mut second))
+            .map_err(|_| Failure::StorageUnavailable)?;
+        if first != second {
+            return Ok(false);
+        }
+        if first.is_empty() {
+            return Ok(true);
+        }
+    }
+}
+
+/// Windows FlushFileBuffers (called by sync_all) requires write access.
+fn sync_file(path: &Path) -> Result<()> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| Failure::StorageUnavailable)
+}
+
+/// Story 60: only damaged or unavailable data/key justifies replacement without a Safety Backup.
+/// Other reasons (blocked migration backup, unavailable storage or runtime) keep failing closed.
+fn allows_exceptional_restore(reason: Failure) -> bool {
+    matches!(
+        reason,
+        Failure::KeyMissing
+            | Failure::KeyDenied
+            | Failure::KeyUnavailable
+            | Failure::KeyInvalid
+            | Failure::DatabaseMissing
+            | Failure::DatabaseInvalid
+            | Failure::SchemaUnsupported
+            | Failure::MigrationFailed
+    )
 }
 
 fn quick_check(db: &Connection) -> Result<()> {
@@ -404,6 +508,8 @@ impl Database {
             log_diagnostic("audit_open", reason, Some(plan.target_version));
             return Err(reason);
         }
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)
+            .map_err(|_| Failure::OperationFailed)?;
         self.connection = Some(db);
         Ok(())
     }
@@ -564,9 +670,16 @@ impl Database {
             validate_schema(&db)?;
             drop(db);
             keys::replace(&self.directory, &key)?;
+            fault_point!("restore_after_key_promote");
             let protected = keys::load(&self.directory)?;
             drop(connect(&path, &protected)?);
-        } else if exists(&path)? {
+        } else {
+            // Identical files mean the swap already happened despite the remaining pending entry.
+            if !exists(&path)? || !same_contents(&path, &pending.join("verified-snapshot.db"))? {
+                return_stale_files(&self.directory, &pending)?;
+            }
+        }
+        if exists(&pending.join("verified-snapshot.db"))? && exists(&path)? {
             // A rare cross-directory rename split-brain could leave verified-snapshot.db in
             // pending while protected.db already points at the new database. Verify the canonical
             // key opens protected.db before retiring pending; otherwise try the pending key.
@@ -590,6 +703,7 @@ impl Database {
         // cannot be mistaken for a successful database swap.
         publish_file(&pending, &retired)?;
         sync_directory(&self.directory)?;
+        fault_point!("restore_after_retire");
         keys::delete(&pending)?;
         fs::remove_dir_all(&retired).map_err(|_| Failure::StorageUnavailable)?;
         sync_directory(&self.directory)
@@ -668,17 +782,13 @@ impl Database {
         audit(&db, "restore", "success")?;
         quick_check(&db)?;
         drop(db);
-        // Windows FlushFileBuffers (called by sync_all) requires write access.
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&staged)
-            .and_then(|file| file.sync_all())
-            .map_err(|_| Failure::StorageUnavailable)?;
+        sync_file(&staged)?;
         sync_directory(stage.path())?;
 
-        match self.status_result()? {
-            Status::Ready { .. } => {
+        let pending = self.directory.join("restore.pending");
+        let mut exceptional = false;
+        match self.status_result() {
+            Ok(Status::Ready { .. }) => {
                 if !confirmed {
                     return Err(Failure::RestoreConfirmationRequired);
                 }
@@ -705,10 +815,25 @@ impl Database {
                 }
                 self.connection.take();
             }
-            Status::SetupRequired => (),
-            _ => return Err(Failure::OperationFailed),
+            Ok(Status::SetupRequired) => (),
+            Ok(_) => return Err(Failure::OperationFailed),
+            Err(reason) if allows_exceptional_restore(reason) => {
+                if !confirmed {
+                    return Err(Failure::RestoreConfirmationRequired);
+                }
+                self.preserve_unreadable(safety_target)
+                    .inspect_err(|&failure| {
+                        log_diagnostic("restore_preservation", failure, None);
+                    })?;
+                let db = connect(&staged, &key)?;
+                audit(&db, "restore_preservation", "success")?;
+                drop(db);
+                sync_file(&staged)?;
+                exceptional = true;
+            }
+            Err(reason) => return Err(reason),
         }
-        let pending = self.directory.join("restore.pending");
+        fault_point!("restore_before_publish");
         if let Err(reason) =
             publish_file(stage.path(), &pending).and_then(|()| sync_directory(&self.directory))
         {
@@ -716,19 +841,25 @@ impl Database {
             let _ = self.status_result();
             return Err(reason);
         }
+        fault_point!("restore_after_publish");
         let activation = (|| {
             keys::store(&pending, &key)?;
             let protected = keys::load(&pending)?;
             drop(connect(&pending.join("verified-snapshot.db"), &protected)?);
+            if exceptional {
+                set_aside_stale_files(&self.directory, &pending)?;
+            }
             for sidecar in DATABASE_SIDECARS {
                 if exists(&self.directory.join(sidecar))? {
                     return Err(Failure::OperationFailed);
                 }
             }
+            fault_point!("restore_before_swap");
             replace_file(
                 &pending.join("verified-snapshot.db"),
                 &self.directory.join(DATABASE),
             )?;
+            fault_point!("restore_after_swap");
             sync_directory(&pending)?;
             Ok(())
         })();
@@ -742,6 +873,29 @@ impl Database {
             activation?;
         }
         self.status_result()
+    }
+
+    /// Copies unreadable data and its key association aside. Only after that succeeds are
+    /// leftovers of an unresolved earlier restore cleared. Originals are otherwise untouched.
+    fn preserve_unreadable(&mut self, target: Option<&Path>) -> Result<()> {
+        if let Some(db) = self.connection.take() {
+            db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+                .map_err(|_| Failure::OperationFailed)?;
+        }
+        preservation::preserve(&self.directory, &self.default_backup_directory(), target)?;
+        let pending = self.directory.join("restore.pending");
+        let mut leftover = false;
+        for directory in [&pending, &self.directory.join("restore.retired")] {
+            if exists(directory)? {
+                fs::remove_dir_all(directory).map_err(|_| Failure::StorageUnavailable)?;
+                leftover = true;
+            }
+        }
+        if leftover {
+            keys::delete(&pending)?;
+            sync_directory(&self.directory)?;
+        }
+        Ok(())
     }
 
     pub fn initialize(&mut self) -> Result<()> {
@@ -803,7 +957,9 @@ impl Database {
                 }
                 sync_directory(&self.directory)?;
                 let key = random_key()?;
+                fault_point!("init_before_key");
                 keys::store(&self.directory, &key)?;
+                fault_point!("init_after_key");
                 key
             }
             Err(reason) => return Err(reason),
@@ -955,8 +1111,10 @@ impl Database {
         if connect(&stage, &*random_key()?).is_ok() {
             return Err(Failure::EncryptionUnavailable);
         }
+        fault_point!("init_before_publish");
         publish_file(&stage, &final_path)?;
         sync_directory(&self.directory)?;
+        fault_point!("init_after_publish");
         self.open()
     }
 

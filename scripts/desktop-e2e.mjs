@@ -402,6 +402,30 @@ async function exerciseDatabaseSetup() {
           ),
         );
         assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
+        await browser.$('[data-testid="restore-open"]').click();
+        assert.equal(await browser.$('[data-testid="restore-submit"]').isEnabled(), false);
+        assert(
+          await browser.execute(
+            (lang) =>
+              document
+                .querySelector('[data-testid="restore-panel"] [role="alert"]')
+                ?.textContent.includes(
+                  lang === 'ar' ? 'ليست نسخة أمان احتياطية موثقة' : 'not a verified Safety Backup',
+                ),
+            locale,
+          ),
+        );
+        await browser.$('[data-testid="restore-confirm"]').click();
+        await browser.$('[data-testid="restore-archive"]').setValue(snapshot);
+        await browser.$('[data-testid="restore-key"]').setValue('invalid-test-input');
+        await browser.$('[data-testid="restore-submit"]').click();
+        await browser.waitUntil(
+          async () => (await browser.$('[data-testid="restore-panel"]').getAttribute('aria-busy')) === 'false',
+        );
+        assert.equal(await browser.$('[data-testid="restore-key"]').getValue(), '');
+        assert.equal((await browser.$$('[data-testid="restore-panel"] [role="alert"]')).length, 2);
+        await browser.$('[data-testid="restore-cancel"]').click();
+        await databaseState(browser, 'recovery_required');
       }
     });
   } finally {

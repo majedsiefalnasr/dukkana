@@ -50,6 +50,10 @@ const resources = {
           confirm: 'أؤكد استبدال البيانات الحالية بالكامل.',
           pending: 'جارٍ التحقق والاستعادة. يرجى الانتظار.',
           cancel: 'إلغاء',
+          exceptionalWarning:
+            'تعذرت قراءة البيانات الحالية، لذلك لا يمكن إنشاء نسخة أمان موثقة. ستُنسخ الملفات كما هي إلى مجلد يبدأ بالاسم preserved-unreadable قبل الاستبدال. هذه النسخة الخام ليست نسخة أمان احتياطية موثقة وقد يتعذر استرجاع البيانات منها.',
+          preservationTarget: 'مسار مجلد حفظ الملفات الحالية (اختياري)',
+          exceptionalConfirm: 'أفهم أن الملفات المحفوظة قد لا يمكن استرجاعها وأؤكد استبدال البيانات الحالية.',
         },
         showKey: 'عرض مفتاح الاستعادة للإعداد',
         saved: 'حفظت مفتاح استعادة البيانات في مكان آمن خارج هذا الجهاز.',
@@ -57,7 +61,8 @@ const resources = {
         schema: 'إصدار بنية البيانات',
         retry: 'إعادة التحقق',
         recoveryGuidance:
-          'لم تتم إعادة تهيئة قاعدة البيانات تلقائياً ولن يُسمح بالوصول الجزئي. أعد التحقق بعد معالجة السبب أو استخدم نسخة الأمان أو النسخة الاحتياطية عند توفر الاستعادة.',
+          'لم تتم إعادة تهيئة قاعدة البيانات تلقائياً ولن يُسمح بالوصول الجزئي. أعد التحقق بعد معالجة السبب. وعند ظهور خيار الاستعادة يمكنك استعادة نسخة أمان أو نسخة احتياطية.',
+        diagnosticCode: 'رمز التشخيص:',
         lossRisk:
           'احفظ المفتاح في مكان آمن خارج هذا الجهاز. فقدان الوصول إلى مفتاح الجهاز ومفتاح استعادة البيانات معاً قد يجعل الاستعادة مستحيلة.',
         trust:
@@ -97,6 +102,10 @@ const resources = {
             'المساحة غير كافية لإنشاء نسخة الأمان الاحتياطية. تم الحفاظ على البيانات الحالية.',
           restore_safety_backup_unavailable: 'وجهة نسخة الأمان الاحتياطية غير متاحة. تم الحفاظ على البيانات الحالية.',
           restore_confirmation_required: 'يجب تأكيد استبدال البيانات الحالية.',
+          restore_preservation_failed: 'تعذر حفظ نسخة من الملفات الحالية. لم يتم استبدال أي شيء.',
+          restore_preservation_full: 'المساحة غير كافية لحفظ الملفات الحالية. لم يتم استبدال أي شيء.',
+          restore_preservation_unavailable:
+            'مجلد حفظ الملفات الحالية غير متاح أو لا يمكن الكتابة فيه. لم يتم استبدال أي شيء.',
         },
       },
       backup: {
@@ -218,6 +227,11 @@ const resources = {
           confirm: 'I confirm full replacement of the current data.',
           pending: 'Verifying and restoring. Please wait.',
           cancel: 'Cancel',
+          exceptionalWarning:
+            'The current data cannot be read, so no verified Safety Backup can be made. The files will be copied as they are into a preserved-unreadable folder before replacement. This raw copy is not a verified Safety Backup and the data in it may be unrecoverable.',
+          preservationTarget: 'Folder to preserve the current files in (optional)',
+          exceptionalConfirm:
+            'I understand the preserved files may be unrecoverable and confirm replacing the current data.',
         },
         showKey: 'Show setup recovery key',
         saved: 'I saved my Data Recovery Key securely outside this device.',
@@ -225,7 +239,8 @@ const resources = {
         schema: 'Schema version',
         retry: 'Check again',
         recoveryGuidance:
-          'The database was not reinitialized and partial access is blocked. Check again after resolving the issue, or use a Safety or manual Backup once Restore is available.',
+          'The database was not reinitialized and partial access is blocked. Check again after resolving the issue. Where Restore is offered, you can restore a Safety or manual Backup.',
+        diagnosticCode: 'Diagnostic code:',
         lossRisk:
           'Keep the key securely outside this device. Losing both device key access and the Data Recovery Key may make recovery impossible.',
         trust:
@@ -267,6 +282,10 @@ const resources = {
           restore_safety_backup_unavailable:
             'The Safety Backup destination is unavailable. Current data was preserved.',
           restore_confirmation_required: 'Confirm replacement of the current data.',
+          restore_preservation_failed: 'The current files could not be preserved. Nothing was replaced.',
+          restore_preservation_full: 'There is insufficient space to preserve the current files. Nothing was replaced.',
+          restore_preservation_unavailable:
+            'The folder for preserving the current files is unavailable or not writable. Nothing was replaced.',
         },
       },
       backup: {

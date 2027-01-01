@@ -189,5 +189,8 @@ pub(crate) fn run_upgrade(
     quick_check(&tx).map_err(|_| Failure::MigrationFailed)?;
     validate_schema_objects(&tx, plan.objects).map_err(|_| Failure::MigrationFailed)?;
     verify_and_audit(&tx)?;
-    tx.commit().map_err(|_| Failure::MigrationFailed)
+    fault_point!("migration_before_commit");
+    tx.commit().map_err(|_| Failure::MigrationFailed)?;
+    fault_point!("migration_after_commit");
+    Ok(())
 }

@@ -4,7 +4,7 @@ import { DatabaseSetupView } from './DatabaseSetup';
 import { RestorePanel } from './RestorePanel';
 import i18n from '../lib/i18n';
 import { getDirection, type AppLocale } from '../lib/locale';
-import type { DatabaseStatus, RecoveryKeyRedisplay } from '../lib/database-status';
+import { restoreMode, type DatabaseStatus, type RecoveryKeyRedisplay } from '../lib/database-status';
 
 const syntheticKey = 'AGE-SECRET-KEY-PQ-1' + 'Q'.repeat(58);
 function render(
@@ -124,4 +124,38 @@ describe('database setup view', () => {
       }
     },
   );
+  it.each(['ar', 'en'] as const)('offers a warned, confirmation-gated exceptional Restore in %s', async (locale) => {
+    await i18n.changeLanguage(locale);
+    const status: DatabaseStatus = { state: 'recovery_required', reason: 'database_invalid' };
+    expect(restoreMode(status)).toBe('exceptional');
+    const view = render(locale, status);
+    expect(view).toContain(i18n.t('database.recoveryGuidance'));
+    expect(view).toContain(i18n.t('database.diagnosticCode'));
+    expect(view).toContain(i18n.t('database.retry'));
+    const noop = vi.fn();
+    const panel = renderToStaticMarkup(
+      <RestorePanel existing={false} exceptional open onOpen={noop} onCancel={noop} onRestored={noop} />,
+    );
+    expect(panel).toContain(i18n.t('database.restore.exceptionalWarning'));
+    expect(panel).toContain(i18n.t('database.restore.exceptionalConfirm'));
+    expect(panel).toContain(i18n.t('database.restore.preservationTarget'));
+    expect(panel).not.toContain(i18n.t('database.restore.warning'));
+    expect(panel).toMatch(
+      /<button[^>]* disabled=""[^>]*data-testid="restore-submit"|data-testid="restore-submit"[^>]* disabled=""/,
+    );
+    for (const reason of [
+      'restore_preservation_failed',
+      'restore_preservation_full',
+      'restore_preservation_unavailable',
+    ])
+      expect(i18n.exists(`database.errors.${reason}`)).toBe(true);
+  });
+  it('offers Restore only where the native side accepts it', () => {
+    expect(restoreMode({ state: 'setup_required' })).toBe('first');
+    expect(restoreMode({ state: 'ready', databaseId: 'd'.repeat(64), schemaVersion: 1 })).toBe('existing');
+    for (const reason of ['storage_unavailable', 'already_owned', 'operation_failed'] as const)
+      expect(restoreMode({ state: 'recovery_required', reason })).toBeNull();
+    expect(restoreMode({ state: 'loading' })).toBeNull();
+    expect(restoreMode({ state: 'confirmation_required' })).toBeNull();
+  });
 });
