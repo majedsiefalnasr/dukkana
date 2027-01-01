@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdir, readFile, unlink, rmdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, rmdir, rm, realpath, rename, writeFile } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -22,6 +22,8 @@ assert(windows || process.platform === 'darwin', 'Native desktop runner required
 const id = 'io.github.majedsiefalnasr.dukkana.e2e';
 const directory = windows ? join(process.env.APPDATA, id) : join(homedir(), 'Library', 'Application Support', id);
 const store = join(directory, 'preferences.json');
+const database = join(directory, 'database');
+let testKeyCreated = false;
 const osLocale = windows
   ? execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-WinUserLanguageList)[0].LanguageTag'], {
       encoding: 'utf8',
@@ -56,6 +58,7 @@ async function portForTest() {
 async function withApp(check, simulation = {}) {
   const port = await portForTest();
   const env = { ...process.env, TAURI_WEBDRIVER_PORT: String(port) };
+  delete env.DUKKANA_VERIFIED_AGE;
   delete env.DUKKANA_E2E_OFFLINE_PROXY_PORT;
   delete env.DUKKANA_E2E_SIMULATE_MOTION;
   const child = spawn(binary, [], { env: { ...env, ...simulation }, stdio: 'inherit' });
@@ -97,7 +100,7 @@ async function withApp(check, simulation = {}) {
       }
     }
     await browser.$('#app-shell').waitForDisplayed({ timeout: 30_000 });
-    await check(browser);
+    await check(browser, child, env);
   } finally {
     try {
       await browser?.deleteSession();
@@ -267,90 +270,233 @@ async function assertSimulatedOffline() {
   }
 }
 
-try {
-  await assertSimulatedOffline();
-  for (const reduced of [true, false]) {
-    await withApp(
-      async (browser) => {
-        await localeIs(browser, expected);
-        assert.equal(await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches), reduced);
-        assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(reduced));
-        assert.equal(
-          await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'),
-          String(reduced),
-        );
-        await assertTransition(browser, reduced);
-        console.log(`Simulated reduced motion: ${reduced}`);
-      },
-      { DUKKANA_E2E_SIMULATE_MOTION: String(reduced) },
-    );
+async function cleanupTestKey() {
+  if (testKeyCreated && !windows) {
+    const account = await realpath(database);
+    // Exact test-owned account. Never query or print the native secret.
+    try {
+      execFileSync('security', ['delete-generic-password', '-s', 'Dukkana.ProtectedDatabase.v1', '-a', account], {
+        stdio: 'pipe',
+      });
+    } catch (error) {
+      if (error.status !== 44) throw new Error('Could not remove test Keychain entry');
+    }
   }
-  let serverAddress;
+}
+
+async function databaseState(browser, state) {
+  await browser.waitUntil(
+    async () =>
+      (await browser.$('[data-testid="database-setup"]').getAttribute('data-state')) === state &&
+      (await browser.$('[data-testid="database-setup"]').getAttribute('aria-busy')) === 'false',
+    { timeout: 45000 },
+  );
+}
+
+async function exerciseDatabaseSetup() {
+  let confirmedId;
   await withApp(async (browser) => {
-    await localeIs(browser, expected);
-    await browser.$(`#lang-${other}`).click();
-    await localeIs(browser, other);
-    await browser.waitUntil(
-      async () =>
-        (
-          await readFile(store, 'utf8')
-            .then(JSON.parse)
-            .catch(() => ({}))
-        ).locale === other,
-    );
-    await assertDigits(browser);
-    await browser.$(`#lang-${expected}`).click();
-    await localeIs(browser, expected);
-    await assertDigits(browser);
-    const nativeReducedMotion = await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-    if (expectedMotion !== undefined)
-      assert.equal(String(nativeReducedMotion), expectedMotion, 'Native motion preference did not reach the webview');
-    assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(nativeReducedMotion));
-    assert.equal(
-      await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'),
-      String(nativeReducedMotion),
-    );
-    await assertTransition(browser, nativeReducedMotion);
-    const serverStatusText = () => browser.$('[data-testid="server-status"]').getText();
-    await browser.waitUntil(async () => /127\.0\.0\.1:\d+/.test(await serverStatusText()));
-    serverAddress = (await serverStatusText()).match(/127\.0\.0\.1:\d+/)[0];
-    const response = await fetch(`http://${serverAddress}/health`, { signal: AbortSignal.timeout(2000) });
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { status: 'ok' });
+    await databaseState(browser, 'setup_required');
+    testKeyCreated = true;
+    await browser.$('[data-testid="database-initialize"]').click();
+    await databaseState(browser, 'confirmation_required');
+    await browser.$('[data-testid="database-reveal"]').click();
+    await browser.$('[data-testid="recovery-key"]').waitForDisplayed();
     assert(
-      (await serverStatusText()).includes(
-        expected === 'ar' ? 'يعمل على هذا الجهاز فقط' : 'Running on this device only',
+      await browser.execute(() =>
+        /^AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}$/.test(
+          document.querySelector('[data-testid="recovery-key"]')?.textContent ?? '',
+        ),
       ),
     );
-    console.log(`Native webview reduced motion: ${nativeReducedMotion}`);
-    await browser.$(`#lang-${other}`).click();
-    await browser.waitUntil(async () =>
-      (await serverStatusText()).includes(other === 'ar' ? 'يعمل على هذا الجهاز فقط' : 'Running on this device only'),
-    );
-    await browser.waitUntil(
-      async () =>
-        (
-          await readFile(store, 'utf8')
-            .then(JSON.parse)
-            .catch(() => ({}))
-        ).locale === other,
-    );
+    assert.equal(await browser.$('[data-testid="database-confirm"]').isEnabled(), false);
+    await browser.$('[data-testid="database-hide"]').click();
+    assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
+    await browser.$('[data-testid="database-reveal"]').click();
+    await browser.$('[data-testid="recovery-key"]').waitForDisplayed();
+    await browser.$('#nav-status').click();
+    await databaseState(browser, 'confirmation_required');
+    assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
   });
-  await assert.rejects(
-    () => fetch(`http://${serverAddress}/health`, { signal: AbortSignal.timeout(1000) }),
-    'Embedded loopback server remained reachable after app exit',
-  );
-  await withApp((browser) => localeIs(browser, other));
-  await writeFile(store, '{malformed');
-  await withApp((browser) => localeIs(browser, expected));
-  if (offline) assertDisconnected();
-  console.log(
-    'Native locale, mirroring, persistence, corrupt store, digits and native motion preference checks passed',
-  );
-  if (offline) console.log('Offline startup checks passed with external interfaces disconnected');
+  await withApp(async (browser) => {
+    await databaseState(browser, 'confirmation_required');
+    for (const locale of ['ar', 'en']) {
+      await browser.$(`#lang-${locale}`).click();
+      await localeIs(browser, locale);
+      assert(
+        await browser.execute(
+          (lang) =>
+            document
+              .querySelector('[data-testid="database-setup"]')
+              ?.textContent.includes(lang === 'ar' ? 'احفظ مفتاح استعادة البيانات' : 'Save your Data Recovery Key'),
+          locale,
+        ),
+      );
+    }
+    await browser.$('[data-testid="database-reveal"]').click();
+    await browser.$('[data-testid="recovery-key"]').waitForDisplayed();
+    assert.equal(await browser.$('[data-testid="database-confirm"]').isEnabled(), false);
+    await browser.$('[data-testid="database-saved"]').click();
+    await browser.$('[data-testid="database-confirm"]').click();
+    await databaseState(browser, 'ready');
+    confirmedId = await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id');
+    assert(/^[a-f0-9]{64}$/.test(confirmedId));
+    assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
+  });
+  await withApp(async (browser) => {
+    await databaseState(browser, 'ready');
+    assert.equal(await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id'), confirmedId);
+    assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
+  });
+  console.log('Bundled helper setup, interrupted confirmation, and same-identity reopen passed');
+  const file = join(database, 'protected.db');
+  const preserved = join(database, 'protected.db.e2e-preserved');
+  await rename(file, preserved);
+  try {
+    await withApp(async (browser) => {
+      await databaseState(browser, 'recovery_required');
+      for (const locale of ['ar', 'en']) {
+        await browser.$(`#lang-${locale}`).click();
+        await localeIs(browser, locale);
+        assert(
+          await browser.execute(
+            (lang) =>
+              document
+                .querySelector('[data-testid="database-setup"]')
+                ?.textContent.includes(lang === 'ar' ? 'ملف قاعدة البيانات مفقود' : 'The database file is missing'),
+            locale,
+          ),
+        );
+        assert.equal(await browser.$('[data-testid="recovery-key"]').isExisting(), false);
+      }
+    });
+  } finally {
+    await rename(preserved, file);
+  }
+  console.log('Protected database setup, interruption, confirmation, reopen and recovery passed');
+  await withApp(async (browser, primary, environment) => {
+    await databaseState(browser, 'ready');
+    const id = await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id');
+    assert(/^[a-f0-9]{64}$/.test(id));
+    const state = () => browser.execute(() => window.__TAURI_INTERNALS__.invoke('e2e_window_state'));
+    await browser.execute(() => window.__TAURI_INTERNALS__.invoke('e2e_minimize'));
+    const minimizedBeforeLaunch = await browser.waitUntil(async () => (await state())[0]).catch(() => false);
+    const secondary = spawn(binary, [], { env: environment, stdio: 'ignore' });
+    const exited = new Promise((resolve, reject) => {
+      secondary.once('error', reject);
+      secondary.once('exit', (code) => resolve(code));
+    });
+    try {
+      assert.equal(await Promise.race([exited, delay(10000).then(() => 'timeout')]), 0, 'Second instance did not exit');
+      assert.equal(primary.exitCode, null);
+      assert.equal(await browser.$('[data-testid="database-setup"]').getAttribute('data-database-id'), id);
+      console.log('Second process exited and original database identity was preserved');
+      assert(minimizedBeforeLaunch, 'Native window did not enter minimized state before duplicate launch');
+      await browser.waitUntil(
+        async () => {
+          const [minimized, focused] = await state();
+          return !minimized && focused;
+        },
+        { timeout: 10000 },
+      );
+    } finally {
+      if (secondary.exitCode === null) secondary.kill();
+      await exited;
+    }
+  });
+}
+
+try {
+  if (process.argv.includes('--database-only')) {
+    await exerciseDatabaseSetup();
+  } else {
+    await assertSimulatedOffline();
+    for (const reduced of [true, false]) {
+      await withApp(
+        async (browser) => {
+          await localeIs(browser, expected);
+          assert.equal(await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches), reduced);
+          assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(reduced));
+          assert.equal(
+            await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'),
+            String(reduced),
+          );
+          await assertTransition(browser, reduced);
+          console.log(`Simulated reduced motion: ${reduced}`);
+        },
+        { DUKKANA_E2E_SIMULATE_MOTION: String(reduced) },
+      );
+    }
+    let serverAddress;
+    await withApp(async (browser) => {
+      await localeIs(browser, expected);
+      await browser.$(`#lang-${other}`).click();
+      await localeIs(browser, other);
+      await browser.waitUntil(
+        async () =>
+          (
+            await readFile(store, 'utf8')
+              .then(JSON.parse)
+              .catch(() => ({}))
+          ).locale === other,
+      );
+      await assertDigits(browser);
+      await browser.$(`#lang-${expected}`).click();
+      await localeIs(browser, expected);
+      await assertDigits(browser);
+      const nativeReducedMotion = await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (expectedMotion !== undefined)
+        assert.equal(String(nativeReducedMotion), expectedMotion, 'Native motion preference did not reach the webview');
+      assert.equal(await browser.$('#app-shell').getAttribute('data-reduced-motion'), String(nativeReducedMotion));
+      assert.equal(
+        await browser.$('[data-testid="shell-transition"]').getAttribute('data-motion-reduced'),
+        String(nativeReducedMotion),
+      );
+      await assertTransition(browser, nativeReducedMotion);
+      const serverStatusText = () => browser.$('[data-testid="server-status"]').getText();
+      await browser.waitUntil(async () => /127\.0\.0\.1:\d+/.test(await serverStatusText()));
+      serverAddress = (await serverStatusText()).match(/127\.0\.0\.1:\d+/)[0];
+      const response = await fetch(`http://${serverAddress}/health`, { signal: AbortSignal.timeout(2000) });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { status: 'ok' });
+      assert(
+        (await serverStatusText()).includes(
+          expected === 'ar' ? 'يعمل على هذا الجهاز فقط' : 'Running on this device only',
+        ),
+      );
+      console.log(`Native webview reduced motion: ${nativeReducedMotion}`);
+      await browser.$(`#lang-${other}`).click();
+      await browser.waitUntil(async () =>
+        (await serverStatusText()).includes(other === 'ar' ? 'يعمل على هذا الجهاز فقط' : 'Running on this device only'),
+      );
+      await browser.waitUntil(
+        async () =>
+          (
+            await readFile(store, 'utf8')
+              .then(JSON.parse)
+              .catch(() => ({}))
+          ).locale === other,
+      );
+    });
+    await assert.rejects(
+      () => fetch(`http://${serverAddress}/health`, { signal: AbortSignal.timeout(1000) }),
+      'Embedded loopback server remained reachable after app exit',
+    );
+    await withApp((browser) => localeIs(browser, other));
+    await writeFile(store, '{malformed');
+    await withApp((browser) => localeIs(browser, expected));
+    await exerciseDatabaseSetup();
+    if (offline) assertDisconnected();
+    console.log(
+      'Native locale, mirroring, persistence, corrupt store, digits and native motion preference checks passed',
+    );
+    if (offline) console.log('Offline startup checks passed with external interfaces disconnected');
+  }
 } finally {
   await unlink(store).catch((error) => {
     if (error.code !== 'ENOENT') throw error;
   });
+  await cleanupTestKey();
+  await rm(database, { recursive: true, force: true });
   await rmdir(directory);
 }

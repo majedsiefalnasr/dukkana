@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { version } from '../src-tauri/tauri.conf.json';
+import { DatabaseSetup } from './components/DatabaseSetup';
 import { Button } from './components/ui/button';
 import { formatNumber } from './lib/format';
 import { applyDocumentLocale } from './lib/i18n';
@@ -223,6 +224,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
                 </div>
               </dl>
             </motion.div>
+            <DatabaseSetup key={activeView} />
           </main>
         </div>
       </div>

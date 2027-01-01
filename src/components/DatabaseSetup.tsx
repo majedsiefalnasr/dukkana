@@ -1,0 +1,167 @@
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from './ui/button';
+import {
+  applyCurrentDatabaseReply,
+  confirmDatabase,
+  initializeDatabase,
+  loadDatabaseStatus,
+  loadRecoveryKey,
+  type DatabaseStatus,
+} from '../lib/database-status';
+
+export function DatabaseSetup() {
+  const [status, setStatus] = useState<DatabaseStatus>({ state: 'loading' });
+  const [key, setKey] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const request = useRef(0);
+  useEffect(() => {
+    const ticket = ++request.current;
+    void loadDatabaseStatus().then((result) => {
+      if (ticket === request.current) setStatus(result);
+    });
+    return () => {
+      request.current++;
+    };
+  }, []);
+  function hide() {
+    request.current++;
+    setKey(null);
+    setSaved(false);
+    setBusy(false);
+  }
+  async function update(operation: () => Promise<DatabaseStatus>) {
+    const ticket = ++request.current;
+    setBusy(true);
+    setKey(null);
+    setSaved(false);
+    const result = await operation();
+    if (ticket !== request.current) return;
+    setStatus(result);
+    setBusy(false);
+  }
+  async function reveal() {
+    setBusy(true);
+    await applyCurrentDatabaseReply(request, loadRecoveryKey(), (value) => {
+      if (value) setKey(value);
+      else setStatus({ state: 'recovery_required', reason: 'operation_failed' });
+      setBusy(false);
+    });
+  }
+  return (
+    <DatabaseSetupView
+      status={status}
+      recoveryKey={key}
+      saved={saved}
+      busy={busy}
+      onSaved={setSaved}
+      onHide={hide}
+      onReveal={() => void reveal()}
+      onInitialize={() => void update(initializeDatabase)}
+      onConfirm={() => void update(() => confirmDatabase(saved))}
+      onRetry={() => void update(loadDatabaseStatus)}
+    />
+  );
+}
+
+interface DatabaseSetupViewProps {
+  status: DatabaseStatus;
+  recoveryKey: string | null;
+  saved: boolean;
+  busy: boolean;
+  onSaved: (saved: boolean) => void;
+  onHide: () => void;
+  onReveal: () => void;
+  onInitialize: () => void;
+  onConfirm: () => void;
+  onRetry: () => void;
+}
+
+export function DatabaseSetupView({
+  status,
+  recoveryKey: key,
+  saved,
+  busy,
+  onSaved,
+  onHide,
+  onReveal,
+  onInitialize,
+  onConfirm,
+  onRetry,
+}: DatabaseSetupViewProps) {
+  const { t } = useTranslation();
+  return (
+    <section
+      className="mt-6 space-y-3 rounded-md border border-border p-4"
+      aria-labelledby="database-heading"
+      data-testid="database-setup"
+      data-state={status.state}
+      data-database-id={status.state === 'ready' ? status.databaseId : undefined}
+      aria-busy={busy}
+    >
+      <h3 id="database-heading" className="font-semibold">
+        {t('database.label')}
+      </h3>
+      <p role="status">{t(busy ? 'database.pending' : `database.${status.state}`)}</p>
+      <p className="text-sm text-muted-foreground">{t('database.trust')}</p>
+      {!busy && status.state === 'setup_required' && (
+        <div className="space-y-2">
+          <Button data-testid="database-initialize" disabled={busy} onClick={onInitialize}>
+            {t('database.initialize')}
+          </Button>
+          <p className="text-sm">{t('database.restorePending')}</p>
+        </div>
+      )}
+      {!busy && status.state === 'confirmation_required' && (
+        <div className="space-y-3">
+          <p>{t('database.lossRisk')}</p>
+          {key === null ? (
+            <Button data-testid="database-reveal" disabled={busy} onClick={onReveal}>
+              {t('database.showKey')}
+            </Button>
+          ) : (
+            <>
+              <code
+                dir="ltr"
+                className="block break-all select-all rounded border border-border p-3"
+                data-testid="recovery-key"
+              >
+                {key}
+              </code>
+              <Button data-testid="database-hide" variant="outline" onClick={onHide}>
+                {t('database.hideKey')}
+              </Button>
+              <label className="flex items-start gap-2">
+                <input
+                  data-testid="database-saved"
+                  type="checkbox"
+                  checked={saved}
+                  disabled={busy}
+                  onChange={(event) => onSaved(event.target.checked)}
+                />
+                {t('database.saved')}
+              </label>
+              <Button data-testid="database-confirm" disabled={!saved || busy} onClick={onConfirm}>
+                {t('database.confirm')}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {status.state === 'ready' && (
+        <p>
+          {t('database.schema')} <span dir="ltr">{status.schemaVersion}</span>
+        </p>
+      )}
+      {!busy && status.state === 'recovery_required' && (
+        <div className="space-y-2">
+          <p role="alert">{t(`database.errors.${status.reason}`)}</p>
+          <Button disabled={busy} onClick={onRetry}>
+            {t('database.retry')}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
