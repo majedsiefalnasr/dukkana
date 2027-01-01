@@ -23,12 +23,32 @@ const reasons = [
   'restore_safety_backup_full',
   'restore_safety_backup_unavailable',
   'restore_confirmation_required',
+  'restore_preservation_failed',
+  'restore_preservation_full',
+  'restore_preservation_unavailable',
 ] as const;
 export type Reason = (typeof reasons)[number];
 export type DatabaseStatus =
   | { state: 'loading' | 'setup_required' | 'confirmation_required' }
   | { state: 'ready'; databaseId: string; schemaVersion: number }
   | { state: 'recovery_required'; reason: Reason };
+export type RestoreMode = 'first' | 'existing' | 'exceptional';
+// Mirrors the native eligibility rule: the current data or its key is unusable.
+const exceptionalReasons: readonly Reason[] = [
+  'key_missing',
+  'key_denied',
+  'key_unavailable',
+  'key_invalid',
+  'database_missing',
+  'database_invalid',
+  'schema_unsupported',
+  'migration_failed',
+];
+export function restoreMode(status: DatabaseStatus): RestoreMode | null {
+  if (status.state === 'setup_required') return 'first';
+  if (status.state === 'ready') return 'existing';
+  return status.state === 'recovery_required' && exceptionalReasons.includes(status.reason) ? 'exceptional' : null;
+}
 const unavailable: DatabaseStatus = { state: 'recovery_required', reason: 'operation_failed' };
 
 export function parseDatabaseStatus(value: unknown): DatabaseStatus {

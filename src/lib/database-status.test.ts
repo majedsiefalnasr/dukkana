@@ -87,6 +87,18 @@ describe('database status IPC', () => {
     }
     native.mockRejectedValueOnce('restore_safety_backup_failed');
     expect(await submit()).toEqual({ state: 'recovery_required', reason: 'restore_safety_backup_failed' });
+    for (const reason of [
+      'restore_preservation_failed',
+      'restore_preservation_full',
+      'restore_preservation_unavailable',
+    ]) {
+      native.mockRejectedValueOnce(reason);
+      expect(await submit()).toEqual({ state: 'recovery_required', reason });
+      expect(parseDatabaseStatus({ state: 'recovery_required', reason, secret: syntheticKey })).toEqual({
+        state: 'recovery_required',
+        reason,
+      });
+    }
     native.mockRejectedValueOnce(syntheticKey);
     expect(await submit()).toEqual({ state: 'recovery_required', reason: 'operation_failed' });
   });

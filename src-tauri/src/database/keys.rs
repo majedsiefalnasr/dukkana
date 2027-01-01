@@ -33,6 +33,20 @@ mod platform {
         set_generic_password(SERVICE, account(directory)?, key).map_err(|_| Failure::KeyUnavailable)
     }
 
+    /// Duplicates the raw stored item, whatever its size, without interpreting it.
+    pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
+        match get_generic_password(SERVICE, account(from)?) {
+            Ok(bytes) => {
+                let bytes = Zeroizing::new(bytes);
+                set_generic_password(SERVICE, account(to)?, &bytes)
+                    .map_err(|_| Failure::KeyUnavailable)
+            }
+            Err(error) if error.code() == -25300 => Ok(()),
+            Err(error) if matches!(error.code(), -25293 | -25308 | -128) => Err(Failure::KeyDenied),
+            Err(_) => Err(Failure::KeyUnavailable),
+        }
+    }
+
     pub(super) fn delete(directory: &Path) -> Result<()> {
         match security_framework::passwords::delete_generic_password(SERVICE, account(directory)?) {
             Ok(()) => Ok(()),
@@ -128,6 +142,11 @@ mod platform {
         super::super::replace_file(&pending, &final_path).map_err(|_| Failure::KeyUnavailable)
     }
 
+    /// The DPAPI blob is a file, preserved together with the other files.
+    pub(super) fn copy(_: &Path, _: &Path) -> Result<()> {
+        Ok(())
+    }
+
     pub(super) fn delete(directory: &Path) -> Result<()> {
         match fs::remove_file(directory.join("protected-key.blob")) {
             Ok(()) => Ok(()),
@@ -144,6 +163,9 @@ mod platform {
         Err(Failure::KeyUnavailable)
     }
     pub(super) fn store(_: &Path, _: &Key) -> Result<()> {
+        Err(Failure::KeyUnavailable)
+    }
+    pub(super) fn copy(_: &Path, _: &Path) -> Result<()> {
         Err(Failure::KeyUnavailable)
     }
     pub(super) fn delete(_: &Path) -> Result<()> {
@@ -168,6 +190,9 @@ pub(super) fn store(directory: &Path, key: &Key) -> Result<()> {
 
 pub(super) fn replace(directory: &Path, key: &Key) -> Result<()> {
     platform::store(directory, key)
+}
+pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
+    platform::copy(from, to)
 }
 pub(super) fn delete(directory: &Path) -> Result<()> {
     platform::delete(directory)

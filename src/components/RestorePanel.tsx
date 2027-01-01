@@ -5,12 +5,14 @@ import { Button } from './ui/button';
 
 export function RestorePanel({
   existing,
+  exceptional = false,
   open,
   onOpen,
   onCancel,
   onRestored,
 }: {
   existing: boolean;
+  exceptional?: boolean;
   open: boolean;
   onOpen: () => void;
   onCancel: () => void;
@@ -31,6 +33,7 @@ export function RestorePanel({
       if (input) input.value = '';
     };
   }, [open]);
+  const replaces = existing || exceptional;
   function clear() {
     if (key.current) key.current.value = '';
     setConfirmed(false);
@@ -39,7 +42,7 @@ export function RestorePanel({
     setError(null);
   }
   async function submit() {
-    if (!key.current || !key.current.value || !archive.trim() || (existing && !confirmed) || busy) return;
+    if (!key.current || !key.current.value || !archive.trim() || (replaces && !confirmed) || busy) return;
     const ticket = ++request.current;
     setBusy(true);
     setError(null);
@@ -74,7 +77,9 @@ export function RestorePanel({
             void submit();
           }}
         >
-          {existing && <p role="alert">{t('database.restore.warning')}</p>}
+          {replaces && (
+            <p role="alert">{t(exceptional ? 'database.restore.exceptionalWarning' : 'database.restore.warning')}</p>
+          )}
           <label className="block">
             {t('database.restore.archive')}
             <input
@@ -100,10 +105,10 @@ export function RestorePanel({
               disabled={busy}
             />
           </label>
-          {existing && (
+          {replaces && (
             <>
               <label className="block">
-                {t('database.restore.target')}
+                {t(exceptional ? 'database.restore.preservationTarget' : 'database.restore.target')}
                 <input
                   className="block w-full rounded border border-border bg-background p-2"
                   dir="ltr"
@@ -120,13 +125,13 @@ export function RestorePanel({
                   disabled={busy}
                   onChange={(e) => setConfirmed(e.target.checked)}
                 />
-                {t('database.restore.confirm')}
+                {t(exceptional ? 'database.restore.exceptionalConfirm' : 'database.restore.confirm')}
               </label>
             </>
           )}
           {error && <p role="alert">{t(`database.errors.${error}`)}</p>}
           {busy && <p role="status">{t('database.restore.pending')}</p>}
-          <Button data-testid="restore-submit" type="submit" disabled={busy || (existing && !confirmed)}>
+          <Button data-testid="restore-submit" type="submit" disabled={busy || (replaces && !confirmed)}>
             {t('database.restore.title')}
           </Button>
           <Button

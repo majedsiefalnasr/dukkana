@@ -310,7 +310,7 @@ impl Drop for FileGuard {
     }
 }
 
-fn map_io_error(error: &std::io::Error) -> Failure {
+pub(super) fn map_io_error(error: &std::io::Error) -> Failure {
     #[cfg(unix)]
     if error.raw_os_error() == Some(28) {
         // ENOSPC
@@ -327,7 +327,7 @@ fn map_io_error(error: &std::io::Error) -> Failure {
     Failure::BackupTargetUnavailable
 }
 
-fn open_private_new(path: &Path) -> Result<File> {
+pub(super) fn open_private_new(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -338,7 +338,7 @@ fn open_private_new(path: &Path) -> Result<File> {
     options.open(path).map_err(|error| map_io_error(&error))
 }
 
-fn is_link(metadata: &fs::Metadata) -> bool {
+pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -1676,6 +1676,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(failure_audits, 5);
+
+        // The same newer candidate is refused when the current data is damaged.
+        drop(db);
+        let database = scratch.path().join(DATABASE);
+        fs::write(&database, b"damaged").unwrap();
+        let mut db = Database::acquire(&scratch.path()).unwrap();
+        assert!(matches!(
+            db.restore_backup(&future_path, recovery_key.clone(), true, Some(&target_dir)),
+            Err(Failure::SchemaUnsupported)
+        ));
+        assert_eq!(fs::read(&database).unwrap(), b"damaged");
+        assert_eq!(fs::read_dir(&target_dir).unwrap().count(), 1);
     }
 
     #[test]

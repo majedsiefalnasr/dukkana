@@ -10,6 +10,7 @@ import {
   loadDatabaseStatus,
   loadRecoveryKey,
   requestRecoveryKeyRedisplay,
+  restoreMode,
   type DatabaseStatus,
   type RecoveryKeyRedisplay,
 } from '../lib/database-status';
@@ -62,13 +63,17 @@ export function DatabaseSetup() {
       setBusy(false);
     });
   }
+  const mode = restoreMode(status);
+  // Recovery diagnostics stay visible beside the exceptional Restore form.
+  const exceptional = mode === 'exceptional';
   return (
     <>
       <DatabaseSetupView
         status={status}
         recoveryKey={key}
         saved={saved}
-        busy={busy || restoring}
+        busy={busy || (restoring && !exceptional)}
+        retryDisabled={restoring}
         redisplay={redisplay}
         onSaved={setSaved}
         onHide={hide}
@@ -78,9 +83,10 @@ export function DatabaseSetup() {
         onRetry={() => void update(loadDatabaseStatus)}
         onRequestRedisplay={() => void requestRedisplay()}
       />
-      {(status.state === 'setup_required' || status.state === 'ready') && !busy && (
+      {mode !== null && !busy && (
         <RestorePanel
-          existing={status.state === 'ready'}
+          existing={mode === 'existing'}
+          exceptional={exceptional}
           open={restoring}
           onOpen={() => setRestoring(true)}
           onCancel={() => setRestoring(false)}
@@ -101,6 +107,7 @@ interface DatabaseSetupViewProps {
   recoveryKey: string | null;
   saved: boolean;
   busy: boolean;
+  retryDisabled?: boolean;
   redisplay: RecoveryKeyRedisplay | null;
   onSaved: (saved: boolean) => void;
   onHide: () => void;
@@ -116,6 +123,7 @@ export function DatabaseSetupView({
   recoveryKey: key,
   saved,
   busy,
+  retryDisabled = false,
   redisplay,
   onSaved,
   onHide,
@@ -204,15 +212,11 @@ export function DatabaseSetupView({
       {!busy && status.state === 'recovery_required' && (
         <div className="space-y-2">
           <p role="alert">{t(`database.errors.${status.reason}`)}</p>
-          {(status.reason === 'migration_failed' ||
-            status.reason === 'schema_unsupported' ||
-            status.reason === 'backup_target_unavailable' ||
-            status.reason === 'backup_target_full' ||
-            status.reason === 'backup_too_large' ||
-            status.reason === 'backup_verification_failed') && (
-            <p className="text-sm text-muted-foreground">{t('database.recoveryGuidance')}</p>
-          )}
-          <Button disabled={busy} onClick={onRetry}>
+          <p className="text-sm text-muted-foreground">{t('database.recoveryGuidance')}</p>
+          <p className="text-sm text-muted-foreground" data-testid="database-diagnostic">
+            {t('database.diagnosticCode')} <code dir="ltr">{status.reason}</code>
+          </p>
+          <Button disabled={busy || retryDisabled} onClick={onRetry}>
             {t('database.retry')}
           </Button>
         </div>
