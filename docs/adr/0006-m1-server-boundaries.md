@@ -1,0 +1,3 @@
+# ADR 0006: Desktop IPC and local HTTP share Rust services
+
+Desktop React uses Tauri IPC to call Rust services; Axum/Tokio exposes a separate transport for future mobile clients using the same business rules. M1 starts an actual loopback-only listener with only a minimal health endpoint, preserving the desktop CSP and avoiding unauthenticated shop-data endpoints before M2. The alternative of routing desktop operations through HTTP would simplify transport reuse but add port and local web-security dependencies to routine desktop use. One application process owns the database and server lifecycle, with coordinated writes; no independently managed service in v1 unless a later milestone justifies it.

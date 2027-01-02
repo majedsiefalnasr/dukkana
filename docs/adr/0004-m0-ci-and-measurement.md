@@ -9,6 +9,7 @@ Every PR runs `secret-scan`, formatting and a first-party Markdown whitespace ch
 - Documentation, repository metadata and secret-scan inputs need only the common checks.
 - UI changes and scripts with matching unit tests run Oxlint, TypeScript and affected Vitest tests. Production UI changes also build with Vite. TypeScript and Vite configuration changes run all unit tests.
 - Rust source files anywhere under `src-tauri` (including `build.rs`, tests and examples) and Cargo changes run rustfmt on Ubuntu and Clippy with warnings denied on Windows. They select the Windows release build and smoke check plus native E2E. Cargo changes also run all unit tests.
+- Changes to `scripts/provision-age.mjs` select Rust and native E2E checks, including the portable backup fixture exchange.
 - Changes to `scripts/desktop-e2e.mjs` or `src-tauri/tauri.e2e.conf.json` also select native E2E. Each runner (Windows x64, macOS Apple Silicon and macOS Intel) builds an unbundled app with `--features desktop-e2e` and exercises it with `scripts/desktop-e2e.mjs`.
 - Shared Tauri configuration, native assets, measurement and release verification scripts select both release builds and their smoke checks. The measurement runner also runs all unit tests.
 - `package.json` and `pnpm-lock.yaml` select the Windows release build, native E2E and all unit tests. The desktop workflow and unrecognized paths select the Windows release build and all unit tests.

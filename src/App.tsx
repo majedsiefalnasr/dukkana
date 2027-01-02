@@ -3,6 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { version } from '../src-tauri/tauri.conf.json';
+import { DatabaseSetup } from './components/DatabaseSetup';
 import { Button } from './components/ui/button';
 import { formatNumber } from './lib/format';
 import { applyDocumentLocale } from './lib/i18n';
@@ -10,6 +11,7 @@ import { getDirection, type AppLocale } from './lib/locale';
 import { persistLocalePreference } from './lib/locale-persistence';
 import { runMeasurementIfRequested, waitForShellFonts } from './lib/measure';
 import { getShellTransitionConfig } from './lib/motion';
+import { loadServerStatus, type ServerStatus } from './lib/server-status';
 
 type ShellView = 'home' | 'status';
 
@@ -18,6 +20,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
   const prefersReducedMotion = useReducedMotion() ?? false;
   const [locale, setLocale] = useState<AppLocale>(initialLocale);
   const [activeView, setActiveView] = useState<ShellView>('home');
+  const [serverStatus, setServerStatus] = useState<ServerStatus>({ state: 'loading' });
   const dir = getDirection(locale);
   const transitionConfig = getShellTransitionConfig(prefersReducedMotion, dir);
 
@@ -49,6 +52,18 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+
+    void loadServerStatus().then((status) => {
+      if (active) setServerStatus(status);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function handleLocaleChange(nextLocale: AppLocale) {
     if (nextLocale === locale) return;
     setLocale(nextLocale);
@@ -74,10 +89,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
           className="flex w-60 shrink-0 flex-col border-e border-border bg-card p-4"
         >
           <div className="mb-6 flex items-center justify-between gap-2">
-            <span
-              data-testid="shell-brand"
-              className="text-lg font-bold tracking-tight text-foreground"
-            >
+            <span data-testid="shell-brand" className="text-lg font-bold tracking-tight text-foreground">
               {t('appName')}
             </span>
           </div>
@@ -110,10 +122,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
             </Button>
           </nav>
 
-          <div
-            data-testid="shell-version"
-            className="border-t border-border pt-3 text-xs text-muted-foreground"
-          >
+          <div data-testid="shell-version" className="border-t border-border pt-3 text-xs text-muted-foreground">
             <span>{t('meta.versionLabel')}: </span>
             <span dir="ltr">{version}</span>
           </div>
@@ -125,11 +134,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
             data-testid="shell-header"
             className="flex items-center justify-between gap-4 border-b border-border bg-card px-6 py-4"
           >
-            <h1
-              id="shell-title"
-              data-testid="shell-title"
-              className="text-xl font-semibold text-start"
-            >
+            <h1 id="shell-title" data-testid="shell-title" className="text-xl font-semibold text-start">
               {activeView === 'home' ? t('home.title') : t('status.title')}
             </h1>
 
@@ -161,11 +166,7 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
             </div>
           </header>
 
-          <main
-            id="shell-content"
-            data-testid="shell-content"
-            className="flex-1 overflow-auto p-6"
-          >
+          <main id="shell-content" data-testid="shell-content" className="flex-1 overflow-auto p-6">
             <motion.div
               key={`${locale}-${activeView}`}
               data-testid="shell-transition"
@@ -184,45 +185,46 @@ export function App({ initialLocale }: { initialLocale: AppLocale }) {
 
               <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="rounded-md border border-border bg-muted/50 p-3">
-                  <dt className="text-xs font-medium text-muted-foreground">
-                    {t('meta.directionLabel')}
-                  </dt>
+                  <dt className="text-xs font-medium text-muted-foreground">{t('meta.directionLabel')}</dt>
                   <dd data-testid="shell-direction" className="mt-1 text-sm font-semibold">
                     {t('meta.directionValue')}
                   </dd>
                 </div>
 
                 <div className="rounded-md border border-border bg-muted/50 p-3">
-                  <dt className="text-xs font-medium text-muted-foreground">
-                    {t('meta.fontLabel')}
-                  </dt>
+                  <dt className="text-xs font-medium text-muted-foreground">{t('meta.fontLabel')}</dt>
                   <dd data-testid="shell-font" className="mt-1 text-sm font-semibold">
                     {t('meta.fontValue')}
                   </dd>
                 </div>
 
                 <div className="rounded-md border border-border bg-muted/50 p-3">
-                  <dt className="text-xs font-medium text-muted-foreground">
-                    {t('meta.digitsLabel')}
-                  </dt>
-                  <dd
-                    data-testid="shell-number-sample"
-                    className="mt-1 text-sm font-semibold"
-                  >
+                  <dt className="text-xs font-medium text-muted-foreground">{t('meta.digitsLabel')}</dt>
+                  <dd data-testid="shell-number-sample" className="mt-1 text-sm font-semibold">
                     {formatNumber(1234567890, locale)}
                   </dd>
                 </div>
 
                 <div className="rounded-md border border-border bg-muted/50 p-3 sm:col-span-3">
-                  <dt className="text-xs font-medium text-muted-foreground">
-                    {t('meta.motionLabel')}
-                  </dt>
+                  <dt className="text-xs font-medium text-muted-foreground">{t('meta.motionLabel')}</dt>
                   <dd data-testid="shell-motion-status" className="mt-1 text-sm font-semibold">
                     {prefersReducedMotion ? t('meta.motionReduced') : t('meta.motionActive')}
                   </dd>
                 </div>
+                <div className="rounded-md border border-border bg-muted/50 p-3 sm:col-span-3">
+                  <dt className="text-xs font-medium text-muted-foreground">{t('server.label')}</dt>
+                  <dd role="status" data-testid="server-status" className="mt-1 text-sm font-semibold">
+                    {t(`server.${serverStatus.state}`)}
+                    {serverStatus.state === 'running' && (
+                      <span className="block font-normal" dir="ltr">
+                        127.0.0.1:{serverStatus.port}
+                      </span>
+                    )}
+                  </dd>
+                </div>
               </dl>
             </motion.div>
+            <DatabaseSetup key={activeView} />
           </main>
         </div>
       </div>
