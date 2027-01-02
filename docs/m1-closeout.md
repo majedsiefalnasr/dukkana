@@ -4,21 +4,21 @@ Evidence recorded for issue #40. Physical and release gates remain open.
 
 ## Scope and tickets
 
-Issue states below were checked with `gh` on 2027-01-02.
+Issue states below were checked with `gh` after integration on 2027-01-02.
 
-- [#28](https://github.com/majedsiefalnasr/dukkana/issues/28) — M1: Server and encrypted database foundation (OPEN).
-- [#29](https://github.com/majedsiefalnasr/dukkana/issues/29) — Spec: M1 server and encrypted database foundation (OPEN).
-- [#30](https://github.com/majedsiefalnasr/dukkana/issues/30) — Validate native encrypted database feasibility (OPEN).
-- [#31](https://github.com/majedsiefalnasr/dukkana/issues/31) — Validate portable encrypted backup and recovery (OPEN).
-- [#32](https://github.com/majedsiefalnasr/dukkana/issues/32) — Initialize and reopen a protected local database (OPEN).
-- [#33](https://github.com/majedsiefalnasr/dukkana/issues/33) — Run the embedded loopback HTTP server (OPEN).
-- [#34](https://github.com/majedsiefalnasr/dukkana/issues/34) — Create and verify a manual encrypted Backup (OPEN).
-- [#35](https://github.com/majedsiefalnasr/dukkana/issues/35) — Upgrade an encrypted database with a Safety Backup (OPEN).
-- [#36](https://github.com/majedsiefalnasr/dukkana/issues/36) — Schedule and manage automatic local Backups (OPEN).
-- [#37](https://github.com/majedsiefalnasr/dukkana/issues/37) — Restore a portable encrypted Backup (OPEN).
-- [#38](https://github.com/majedsiefalnasr/dukkana/issues/38) — Recover safely from interrupted operations and damaged storage (OPEN).
-- [#39](https://github.com/majedsiefalnasr/dukkana/issues/39) — Protect recovery-key access on the original device (OPEN).
-- [#40](https://github.com/majedsiefalnasr/dukkana/issues/40) — Verify M1 acceptance and record platform evidence (OPEN).
+- [#28](https://github.com/majedsiefalnasr/dukkana/issues/28) — M1: Server and encrypted database foundation (CLOSED).
+- [#29](https://github.com/majedsiefalnasr/dukkana/issues/29) — Spec: M1 server and encrypted database foundation (CLOSED).
+- [#30](https://github.com/majedsiefalnasr/dukkana/issues/30) — Validate native encrypted database feasibility (CLOSED).
+- [#31](https://github.com/majedsiefalnasr/dukkana/issues/31) — Validate portable encrypted backup and recovery (CLOSED).
+- [#32](https://github.com/majedsiefalnasr/dukkana/issues/32) — Initialize and reopen a protected local database (CLOSED).
+- [#33](https://github.com/majedsiefalnasr/dukkana/issues/33) — Run the embedded loopback HTTP server (CLOSED).
+- [#34](https://github.com/majedsiefalnasr/dukkana/issues/34) — Create and verify a manual encrypted Backup (CLOSED).
+- [#35](https://github.com/majedsiefalnasr/dukkana/issues/35) — Upgrade an encrypted database with a Safety Backup (CLOSED).
+- [#36](https://github.com/majedsiefalnasr/dukkana/issues/36) — Schedule and manage automatic local Backups (CLOSED).
+- [#37](https://github.com/majedsiefalnasr/dukkana/issues/37) — Restore a portable encrypted Backup (CLOSED).
+- [#38](https://github.com/majedsiefalnasr/dukkana/issues/38) — Recover safely from interrupted operations and damaged storage (CLOSED).
+- [#39](https://github.com/majedsiefalnasr/dukkana/issues/39) — Protect recovery-key access on the original device (CLOSED).
+- [#40](https://github.com/majedsiefalnasr/dukkana/issues/40) — Verify M1 acceptance and record platform evidence (CLOSED).
 
 ## Merged PR and CI evidence
 
@@ -295,7 +295,11 @@ The product owner approved the following engineering acceptance conditions on 20
 - **Shared Backup folder between copies of one database, to fix before alpha:** the owner deferred this on 2027-01-02 ([#55](https://github.com/majedsiefalnasr/dukkana/issues/55)); until then, do not point both installations at the same folder. automatic filenames are tagged from the database identity, which a Restore keeps. If the original and a restored copy on another installation use the same folder, each counts and prunes the other's automatic Backups, and starting a Backup can remove the other's in-progress `.partial` file. Manual and Safety Backups are not pruned.
 - **Concurrent backup and data work, required before M3:** `database_operation` (`src-tauri/src/main.rs`) holds the single database mutex for a whole backup or restore, so Backups cannot yet overlap routine data work as the spec requires ([M1 spec](m1-spec.md)). The 30-minute soak measured SQLCipher through 8 independent connections, not the application's database service or `.age` pipeline, so it does not cover this. Remove the limitation and measure the application path before M3. This is an accepted M1 deviation from the spec, approved by the owner on 2027-01-02 ([#53](https://github.com/majedsiefalnasr/dukkana/issues/53)).
 - **Native file and folder pickers, deferred to M2:** Backup destinations and Restore archives are typed by hand, and an exceptional Restore does not show where preserved copies are. The owner deferred this on 2027-01-02 ([#54](https://github.com/majedsiefalnasr/dukkana/issues/54)).
-- **Integration:** PR [#51](https://github.com/majedsiefalnasr/dukkana/pull/51) merged #40 into the milestone integration branch on 2027-01-01T21:10:34Z (head `1644ca1d9eff3b46d6772345a762e68814b520cd`). All its checks succeeded, including native E2E and release checks on all three targets. After all M1 tickets are accepted, open the milestone integration PR into `develop` and verify its required checks. The overall code review of the integration branch then led to PR [#52](https://github.com/majedsiefalnasr/dukkana/pull/52), merged as `152df925` after all 14 checks passed on `bfa9d82`.
+- **Integration:** PR [#51](https://github.com/majedsiefalnasr/dukkana/pull/51) merged #40 into the milestone integration branch on 2027-01-01T21:10:34Z (head `1644ca1d9eff3b46d6772345a762e68814b520cd`). All its checks succeeded, including native E2E and release checks on all three targets. The overall code review of the integration branch then led to PR [#52](https://github.com/majedsiefalnasr/dukkana/pull/52), merged as `152df92` after all 14 checks passed on `bfa9d82`.
+
+## Final integration
+
+PR [#57](https://github.com/majedsiefalnasr/dukkana/pull/57) clarified the Audit Log wording. The final integration PR [#56](https://github.com/majedsiefalnasr/dukkana/pull/56) passed all 14 checks on `b6b0861`, including native E2E and portable import for Windows x64, macOS arm64 and macOS x86_64 (Desktop run `53218567471`). It merged into `develop` on 2027-01-02 as `58a122509a581b9ecf0412a73f5bdb13781f027e`. Issues #28–#40 were closed; #53–#55 and the release gates remain open.
 
 ## Local verification for #40
 
