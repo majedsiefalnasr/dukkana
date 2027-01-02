@@ -22,7 +22,7 @@ Git Flow: `main` for releases, `develop` for integration, work on `feature/*`, `
 
 ### Matt workflow
 
-Development follows Matt Pocock's skills in this order: `/setup-matt-pocock-skills` (once), `/grill-with-docs` per milestone, `/to-spec` then `/to-tickets` (vertical slices with blocking edges), `/implement` or `/implement-spec` with `/tdd`, `/code-review` and `/pr`, then `/retro` after each milestone. See `docs/agents/matt-workflow.md`.
+Development follows Matt Pocock's skills in this order: `/setup-matt-pocock-skills` (once), `/grill-with-docs` per milestone, `/to-spec` then `/to-tickets` (vertical slices with blocking edges), `/implement` or `/implement-spec` with `/tdd`, `/code-review` and `/pr`, then `/retro` after each milestone. See `docs/agents/matt-workflow.md` for acceptance evidence, review, delegation, effort tracking and milestone closeout. For local native tests, toolchain setup and CI reproduction, see `docs/agents/local-verification.md`.
 
 ### Code quality and performance
 

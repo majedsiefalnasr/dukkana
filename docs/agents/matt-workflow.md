@@ -18,6 +18,22 @@ Development follows the skills of Matt Pocock. Each step below says when to use 
 - A ticket that is ready for implementation gets the label `ready-for-agent`. A ticket that needs an owner decision gets `ready-for-human`.
 - Tickets created by `/to-tickets` are already ready for implementation, so they are not triaged again. Triage is only for problems and requests that come from outside.
 
+## Implementation and review gates
+
+- Acceptance evidence: map each acceptance criterion to an observable test or an explicit unverified/deferred item. For performance, label the measured seam (engine, application service, or built app); evidence for one seam does not prove another. The reviewer checks the mapping as well as the result.
+- Destructive or replacing operations: review ownership boundaries and test the intended target, unrelated data that must survive, interruption, and retry wherever applicable.
+- Platform-specific changes: review the affected paths on each supported OS, especially file handles, locking, key stores, and conditional compilation. Use existing native CI as the verification gate. Consider build-cache changes only when measured CI time justifies them.
+- Delegation: give each implementer a bounded slice, the settled decisions, expected behavior, affected tests, and a completion criterion. Split independently verifiable fixes; report incomplete work explicitly.
+- Effort: record available time by ticket and role for implementation, tests/review, CI waiting, and rework. Keep waiting separate from engineering effort; mark missing measurements rather than inventing them.
+
+## Milestone closeout
+
+- [ ] Verify the integration PR's final head and required checks, then verify the merge into `develop`.
+- [ ] Close accepted tickets, link the integration PR and any owner-approved exceptions; leave deferred follow-ups open.
+- [ ] Update the project plan and closeout with the actual merge and evidence, distinguishing engineering acceptance from release clearance.
+- [ ] Run `/retro` and record approved workflow improvements.
+- [ ] Remove merged ticket worktrees and local branches using the cleanup rules in `AGENTS.md`; retain unmerged prototype work until its disposition is agreed.
+
 ## General rules
 
 - `/wayfinder` is for a large, vague project that does not fit in one session. It is not for the defined milestones in `docs/PLAN.md`.
