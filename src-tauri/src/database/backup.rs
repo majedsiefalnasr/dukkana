@@ -1127,7 +1127,7 @@ fn create_inner(
 
     // Backups of one `Database` never overlap, so this installation has no partial file in progress.
     // Known limitation: a restored copy on another installation has the same tag, so sharing this
-    // folder with it can remove its in-progress partial file (docs/m1-closeout.md).
+    // folder with it can remove its in-progress partial file (issue #55).
     remove_abandoned_partials(&canonical_target, &database_id);
 
     let created_at = utc_now(db)?;

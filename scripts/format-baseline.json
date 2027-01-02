@@ -1,11 +1,6 @@
 {
   "docs/adr/0003-license-and-service-boundary.md": "e55e62cc09d11b0f73f79bf6d8a28d1dbb70e5981137f2250defa5c549ee2a8b",
   "docs/agents/git-flow.md": "52c837ddf1600e9d9e8cb23a9c8d5e9d69bacda0a7ba324d4178d99d88fcfa9c",
-  "docs/m0-platform-baseline.md": "eb1cf6f1e6e073bfedb0814237c62678542691a28ce8d40930c3ac1bd858dd3c",
-  "docs/measurement-contract.md": "338742a441f94fcd3386063dcf03b5f46fa720b3d2c5feab513716c1978bd7ba",
-  "docs/repository-safety-review.md": "8ff530dc773c6fbea7ba40bc1d695ce7b9a8dcae47b1d9cf03f18c363b91174c",
-  "docs/research/m0-distribution-gates.md": "f7cb74ddf0c9a0ea39a7c4df62fc7c2f448f9db6319125803ba008e467f411ab",
-  "docs/research/m0-technical-foundation.md": "a4a4e2bce4642d4c1c89a640e58062fa2b260e8747d5235484f8e05c7067b470",
   "scripts/measure-report.mjs": "6a100abbfa7470c29c1429a7910e4292d3309f981cc5470409e90a46ede88623",
   "scripts/measure-report.test.mjs": "6511b28c4b0046ab1bf668b2450e4c4a56c96f0816e92784a7f2f8ee5e471527",
   "scripts/run-measure.mjs": "746e34118e3e2db8fc3d65b8c472c1db69276b6d8444f83de18efa676263d7b0",

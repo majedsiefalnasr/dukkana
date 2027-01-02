@@ -21,7 +21,7 @@ pnpm tauri build --config /path/to/new-age-bundle/tauri.age.conf.json
 node scripts/bundle-age.mjs /path/to/new-age-bundle verify src-tauri/target/release/bundle/macos/Dukkana.app/Contents/Resources
 ```
 
-On Windows, install the generated NSIS bundle (e.g. `src-tauri/target/release/bundle/nsis/*.exe`) and pass the installation directory to `bundle-age.mjs verify`. On macOS, install both Rust Apple targets, pass `universal` instead of `native` to `scripts/bundle-age.mjs`, and build with `pnpm tauri build --config /path/to/new-age-bundle/tauri.age.conf.json --target universal-apple-darwin --bundles app`. See [ADR 0004](docs/adr/0004-m0-ci-and-measurement.md) for the M0 checks and build policy.
+On Windows, install the generated NSIS bundle (e.g. `src-tauri/target/release/bundle/nsis/*.exe`) and pass the installation directory to `bundle-age.mjs verify`. On macOS, install both Rust Apple targets, pass `universal` instead of `native` to `scripts/bundle-age.mjs`, and build with `pnpm tauri build --config /path/to/new-age-bundle/tauri.age.conf.json --target universal-apple-darwin --bundles app`. See [ADR 0004](docs/adr/0004-desktop-ci-and-measurement.md) for the M0 checks and build policy.
 
 After the macOS universal build, verify the bundled helpers:
 

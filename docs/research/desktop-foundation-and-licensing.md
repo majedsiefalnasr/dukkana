@@ -4,20 +4,20 @@
 - **Retrieved:** all links were read on **2026-12-29**, from primary sources only (vendor docs, specifications, upstream source).
 - **Tauri docs:** `v2.tauri.app` could not be reached from the research machine. Those pages were read from their [official source, branch `v2`](https://github.com/tauri-apps/tauri-docs/tree/v2/src/content/docs); the links point to the published site and were not opened.
 - **Labels:** "Inference" marks a conclusion drawn from the sources. "Local check" marks something observed on one development Mac (Darwin 27.3). Nothing here was tested in a Tauri build.
-- **Baseline:** [ADR 0002](../adr/0002-ui-stack-react-tauri.md), [ADR 0003](../adr/0003-license-and-service-boundary.md), [ADR 0004](../adr/0004-m0-ci-and-measurement.md).
+- **Baseline:** [ADR 0002](../adr/0002-ui-stack-react-tauri.md), [ADR 0003](../adr/0003-license-and-service-boundary.md), [ADR 0004](../adr/0004-desktop-ci-and-measurement.md).
 
 ## Summary
 
-| Area | Finding | Effect on the spec |
-| --- | --- | --- |
-| Targets | Windows x64 and universal macOS are both supported | Set the macOS minimum explicitly; the default is 10.13 |
-| OS floor | Standard GitHub runners offer neither macOS 13 nor Windows 10 | CI cannot prove either minimum version |
-| CI cost | Private runs use a paid allowance; standard runners are free for public repositories | macOS costs about six times as much per minute as Windows |
-| End-to-end tests | WebdriverIO with its embedded server covers both platforms | The driver belongs in a test build, never the shipped one |
-| Language | One plugin call returns the OS language | Small, well supported |
-| Measurement | Startup is feasible; macOS memory and true frame times are not straightforward | Needs a short spike before the spec promises numbers |
-| AGPL-3.0 | Binaries need matching source; LAN use probably triggers section 13 | Add a source link and a dependency gate |
-| gitleaks | The official hook is pre-commit, not pre-push; the official Action skips some commits in our merge style | Use the pinned CLI in both places |
+| Area             | Finding                                                                                                  | Effect on the spec                                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Targets          | Windows x64 and universal macOS are both supported                                                       | Set the macOS minimum explicitly; the default is 10.13    |
+| OS floor         | Standard GitHub runners offer neither macOS 13 nor Windows 10                                            | CI cannot prove either minimum version                    |
+| CI cost          | Private runs use a paid allowance; standard runners are free for public repositories                     | macOS costs about six times as much per minute as Windows |
+| End-to-end tests | WebdriverIO with its embedded server covers both platforms                                               | The driver belongs in a test build, never the shipped one |
+| Language         | One plugin call returns the OS language                                                                  | Small, well supported                                     |
+| Measurement      | Startup is feasible; macOS memory and true frame times are not straightforward                           | Needs a short spike before the spec promises numbers      |
+| AGPL-3.0         | Binaries need matching source; LAN use probably triggers section 13                                      | Add a source link and a dependency gate                   |
+| gitleaks         | The official hook is pre-commit, not pre-push; the official Action skips some commits in our merge style | Use the pinned CLI in both places                         |
 
 ## 1. Build targets
 
@@ -41,11 +41,11 @@
 
 **Runners** ([reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners))
 
-| Need | Label | Private repository spec |
-| --- | --- | --- |
-| Windows x64 | `windows-2022`, `windows-2025` | 2 CPU, 8 GB |
-| macOS Apple Silicon | `macos-15`, `macos-26` | 3 CPU (M1), 7 GB |
-| macOS Intel | `macos-15-intel`, `macos-26-intel` | 4 CPU, 14 GB |
+| Need                | Label                              | Private repository spec |
+| ------------------- | ---------------------------------- | ----------------------- |
+| Windows x64         | `windows-2022`, `windows-2025`     | 2 CPU, 8 GB             |
+| macOS Apple Silicon | `macos-15`, `macos-26`             | 3 CPU (M1), 7 GB        |
+| macOS Intel         | `macos-15-intel`, `macos-26-intel` | 4 CPU, 14 GB            |
 
 - Pin a versioned label rather than `-latest`. GitHub [starts retiring the oldest image](https://github.com/actions/runner-images#image-deprecation-policy) once a new OS version is released.
 - The x64 Windows images are Windows Server. The Windows 11 images are Arm64.
@@ -69,11 +69,11 @@
 
 **Recommended:** [WebdriverIO with `@wdio/tauri-service`](https://v2.tauri.app/develop/tests/webdriver/), which the Tauri docs name as the recommended route on Windows, Linux and macOS.
 
-| Route | Windows | macOS | Note |
-| --- | --- | --- | --- |
-| Embedded server (default) | Yes | Yes | Runs inside the app; no external driver |
-| `tauri-driver` directly | Yes | No | [No WKWebView driver exists](https://v2.tauri.app/develop/tests/webdriver/manual-setup/) |
-| CrabNebula | Yes | Yes | Paid API key required for macOS |
+| Route                     | Windows | macOS | Note                                                                                     |
+| ------------------------- | ------- | ----- | ---------------------------------------------------------------------------------------- |
+| Embedded server (default) | Yes     | Yes   | Runs inside the app; no external driver                                                  |
+| `tauri-driver` directly   | Yes     | No    | [No WKWebView driver exists](https://v2.tauri.app/develop/tests/webdriver/manual-setup/) |
+| CrabNebula                | Yes     | Yes   | Paid API key required for macOS                                                          |
 
 - The driver plugin exposes automation over HTTP and must [never be registered in production builds](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-plugin-webdriver/README.md). Upstream shows two ways to exclude it: `debug_assertions` or a Cargo feature.
 - In a build that registers it, the server binds to `127.0.0.1` and [starts only when `TAURI_WEBDRIVER_PORT` is set](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-service/docs/plugin-setup.md).
@@ -90,7 +90,7 @@ A green UI test therefore does not prove that the shipped binary works; the smok
 
 - Use the official [OS information plugin](https://v2.tauri.app/plugin/os-info/). `locale()` returns a BCP-47 tag, or [nothing if it cannot be read](https://github.com/tauri-apps/plugins-workspace/blob/v2/plugins/os/src/lib.rs).
 - It delegates to the `sys-locale` crate, which reads the user's **preferred language list**:
-  - macOS: [`CFLocaleCopyPreferredLanguages`](https://developer.apple.com/documentation/corefoundation/cflocalecopypreferredlanguages())
+  - macOS: [`CFLocaleCopyPreferredLanguages`](<https://developer.apple.com/documentation/corefoundation/cflocalecopypreferredlanguages()>)
   - Windows: [`GetUserPreferredUILanguages`](https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserpreferreduilanguages)
 - Inference: this suits the rule "English device gets English, everything else gets Arabic", because it follows display language rather than regional format. Compare the primary subtag (`en`), not the full tag (`en-US`). A missing value falls to Arabic.
 - Save the choice with the official [store plugin](https://v2.tauri.app/plugin/store/). It writes to the [app data directory](https://github.com/tauri-apps/plugins-workspace/blob/v2/plugins/store/src/store.rs), auto-saves after 100 ms by default, and saves on graceful exit. Call `save()` straight after an explicit choice so that a crash cannot lose it.
@@ -155,13 +155,13 @@ This is a reading of the licence, not legal advice. Source: [AGPL-3.0 text](http
 
 **Compatibility gate for dependencies**
 
-| Licence | Position | Source |
-| --- | --- | --- |
-| GPL-3.0 | May be combined; each part keeps its own licence | AGPL section 13, [FSF FAQ](https://www.gnu.org/licenses/gpl-faq.html#AGPLGPL) |
-| Apache-2.0 | May be included in GPLv3 projects, not the reverse. Applying this to AGPL-3.0 is an inference | [Apache](https://www.apache.org/licenses/GPL-compatibility.html) |
-| MPL-2.0 | Names AGPL-3.0 as a Secondary License; check for "Incompatible With Secondary Licenses" notices | [MPL 2.0](https://www.mozilla.org/media/MPL/2.0/index.txt) |
-| OFL (fonts) | Bundling with software is allowed; keep the notices | [OFL FAQ](https://openfontlicense.org/ofl-faq/) |
-| Anything else, or none | Stop and review | Owner decision |
+| Licence                | Position                                                                                        | Source                                                                        |
+| ---------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| GPL-3.0                | May be combined; each part keeps its own licence                                                | AGPL section 13, [FSF FAQ](https://www.gnu.org/licenses/gpl-faq.html#AGPLGPL) |
+| Apache-2.0             | May be included in GPLv3 projects, not the reverse. Applying this to AGPL-3.0 is an inference   | [Apache](https://www.apache.org/licenses/GPL-compatibility.html)              |
+| MPL-2.0                | Names AGPL-3.0 as a Secondary License; check for "Incompatible With Secondary Licenses" notices | [MPL 2.0](https://www.mozilla.org/media/MPL/2.0/index.txt)                    |
+| OFL (fonts)            | Bundling with software is allowed; keep the notices                                             | [OFL FAQ](https://openfontlicense.org/ofl-faq/)                               |
+| Anything else, or none | Stop and review                                                                                 | Owner decision                                                                |
 
 - The FSF licence list could not be retrieved (timeouts), so MIT, BSD and ISC are not cited here. Confirm them when writing the allowlist.
 - Cover Rust crates, npm packages, copied UI components, fonts, icons and images.
@@ -198,26 +198,28 @@ This is a reading of the licence, not legal advice. Source: [AGPL-3.0 text](http
 - Add `gitleaks dir` for the current files. Git [shows no diff for merge commits by default](https://git-scm.com/docs/git-log#_diff_formatting), so a secret added while resolving a merge could be missed.
 - Before going public, run a full scan on a fresh mirror clone and review Actions logs separately.
 
-## Decisions still needed
+## Decisions still needed (historical pre-spec snapshot)
+
+Most questions below were subsequently resolved in [#5](https://github.com/majedsiefalnasr/dukkana/issues/5), [#7](https://github.com/majedsiefalnasr/dukkana/issues/7), [ADR 0004](../adr/0004-desktop-ci-and-measurement.md), and the 2026-12-30 public-repository release.
 
 **Owner**
 
-| # | Question | Recommendation |
-| --- | --- | --- |
-| 1 | Keep Windows 10, which is past end of support? | Yes, limited to 22H2: WebView2 updates continue and the memory metric needs it |
-| 2 | Small Windows installer that may need internet, or about 127 MB more that works offline? | Decide before shops install it; the default is enough for M0 |
-| 3 | What happens when the private CI allowance runs out? | Set a budget; run macOS on PRs into `develop` and on demand. This narrows ADR 0004, so it needs approval |
-| 4 | When does the repository become public? | After the history, log and licence reviews |
-| 5 | How will contributions be licensed? | Decide before accepting the first outside contribution |
+| #   | Question                                                                                 | Recommendation                                                                                           |
+| --- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 1   | Keep Windows 10, which is past end of support?                                           | Yes, limited to 22H2: WebView2 updates continue and the memory metric needs it                           |
+| 2   | Small Windows installer that may need internet, or about 127 MB more that works offline? | Decide before shops install it; the default is enough for M0                                             |
+| 3   | What happens when the private CI allowance runs out?                                     | Set a budget; run macOS on PRs into `develop` and on demand. This narrows ADR 0004, so it needs approval |
+| 4   | When does the repository become public?                                                  | After the history, log and licence reviews                                                               |
+| 5   | How will contributions be licensed?                                                      | Decide before accepting the first outside contribution                                                   |
 
 **Spec**
 
-| # | Question | Recommendation |
-| --- | --- | --- |
-| 6 | What exactly is "interactive"? | Sidebar rendered, fonts loaded, language applied, first input accepted |
-| 7 | Which memory quantity applies on each OS? | Private working set on Windows, physical footprint on macOS, with separate targets |
-| 8 | Can macOS helper processes be attributed reliably? | Time-boxed spike; otherwise report macOS memory as manual |
-| 9 | Is callback interval enough for the motion target? | Yes for M0 if labelled correctly; use OS tracing before M3 or M4 |
-| 10 | How are the minimum OS versions verified? | Manual check on macOS 13.3 and Windows 10 22H2; CI cannot do it |
-| 11 | Which smoke checks run on Intel and Apple Silicon? | Launch the same universal artifact on both |
-| 12 | What if the saved language file is missing or damaged? | Fall back to detection and do not block startup |
+| #   | Question                                               | Recommendation                                                                     |
+| --- | ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| 6   | What exactly is "interactive"?                         | Sidebar rendered, fonts loaded, language applied, first input accepted             |
+| 7   | Which memory quantity applies on each OS?              | Private working set on Windows, physical footprint on macOS, with separate targets |
+| 8   | Can macOS helper processes be attributed reliably?     | Time-boxed spike; otherwise report macOS memory as manual                          |
+| 9   | Is callback interval enough for the motion target?     | Yes for M0 if labelled correctly; use OS tracing before M3 or M4                   |
+| 10  | How are the minimum OS versions verified?              | Manual check on macOS 13.3 and Windows 10 22H2; CI cannot do it                    |
+| 11  | Which smoke checks run on Intel and Apple Silicon?     | Launch the same universal artifact on both                                         |
+| 12  | What if the saved language file is missing or damaged? | Fall back to detection and do not block startup                                    |

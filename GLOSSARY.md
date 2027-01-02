@@ -34,4 +34,36 @@ A Backup created before an operation that may replace or change the structure of
 
 ## Audit Log
 
-A record of significant shop-data and administration actions, including actions performed before individual user identities are available.
+A record of significant shop-data, security and administration actions, including actions performed before individual user identities are available.
+
+## User Account
+
+An individual identity used to access Dukkana. A User Account remains associated with its past actions even after it is disabled.
+
+## Owner
+
+The single User Account entrusted with ultimate administration of a shop's Dukkana installation.
+
+## Staff Account
+
+A non-Owner User Account that may hold one or more staff Roles.
+
+## Role
+
+A named set of permitted operations assigned to a User Account.
+
+## Session
+
+A bounded period of authenticated access by a User Account.
+
+## Owner Account Recovery Key
+
+A secret used together with the Data Recovery Key to regain control of the Owner account when normal sign-in is unavailable.
+
+## TOTP Recovery Code
+
+A single-use alternative to the second factor during sign-in; it does not replace the password.
+
+## Ownership Transfer
+
+A change of the User Account entrusted with Owner authority, without creating a second Owner.

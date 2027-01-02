@@ -1,6 +1,6 @@
 # npm additions after #8
 
-**Source inventory for #12, 2026-12-30.** The [dependency review](../m0-dependency-review.md#post-8-dependency-and-asset-delta-911) compares the #8 lockfile at `0db62f7` (105 versions) with the integration snapshot at `45c2995` (355). The 250 additions were already present at `45c2995`. The lockfile at `a6e3c58` has the same Git blob, `bcd9e5998e990b623e6ad59e098496594de4b42f`.
+**Source inventory for #12, 2026-12-30.** The [dependency review](../dependency-and-asset-review.md#post-8-dependency-and-asset-delta-911) compares the #8 lockfile at `0db62f7` (105 versions) with the integration snapshot at `45c2995` (355). The 250 additions were already present at `45c2995`. The lockfile at `a6e3c58` has the same Git blob, `bcd9e5998e990b623e6ad59e098496594de4b42f`.
 
 ## Scope and evidence
 

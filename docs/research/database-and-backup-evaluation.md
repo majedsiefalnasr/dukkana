@@ -64,7 +64,7 @@ PostgreSQL database size excludes other cluster/WAL overhead; SQLite sizes are c
 2. Repeat on real Core i3 x64 under representative data, reporting queries, contention and a shared writer design. Measure complete application startup/memory separately against the M0 contract. Compare SQLite and SQLCipher built from comparable engine versions with equivalent encryption/security goals.
 3. Validate concurrent backups, crash recovery, key-store access, wrong-key/tampered/truncated backup behavior, cross-platform recovery and full row correctness as part of agreed M1 acceptance. Database encryption does not substitute for encrypted portable backups or key recovery.
 
-The owner subsequently selected SQLCipher as the conditional engine candidate; see [ADR 0005](../adr/0005-m1-encrypted-database.md). The prototype itself did not modify production code, commit, or push.
+The owner subsequently selected SQLCipher as the conditional engine candidate; see [ADR 0005](../adr/0005-encrypted-database.md). The prototype itself did not modify production code, commit, or push.
 
 ## Native Rust feasibility (#30) — local ARM evidence, 2027-01-01
 

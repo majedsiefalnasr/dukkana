@@ -22,6 +22,6 @@ Exact top-level LICENSE/NOTICE files copied from package sources installed with 
 | `tailwindcss@4.3.5`              | `MIT`               | `tailwindcss-4.3.5-LICENSE`<br>`60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985`                                                                                                                             |
 | `@tailwindcss/vite@4.3.5`        | `MIT`               | `tailwindcss-vite-4.3.5-LICENSE`<br>`60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985`                                                                                                                        |
 
-`@fontsource/cairo@6.0.0` is documented separately in [`Cairo-OFL-1.1.txt`](Cairo-OFL-1.1.txt); its eight built WOFF2 files and the exact license hash are recorded in [`../m0-dependency-review.md`](../m0-dependency-review.md).
+`@fontsource/cairo@6.0.0` is documented separately in [`Cairo-OFL-1.1.txt`](Cairo-OFL-1.1.txt); its eight built WOFF2 files and the exact license hash are recorded in [`../dependency-and-asset-review.md`](../dependency-and-asset-review.md).
 
 The Tauri JavaScript plugin packages ship only `LICENSE.spdx` declarations. The full MIT and Apache-2.0 texts retained from `@tauri-apps/api` provide corresponding license texts in this source tree, but do not establish package-specific provenance for `plugin-os` or `plugin-store`.

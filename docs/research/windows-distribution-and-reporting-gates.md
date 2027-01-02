@@ -1,6 +1,6 @@
 # M0 #12: Windows distribution and private reporting
 
-2026-12-30 · Dependency evidence `35a3df0`; inspected app artifact `d1fa037` · [Dependency review](../m0-dependency-review.md) · [ADR 0003](../adr/0003-license-and-service-boundary.md)
+2026-12-30 · Dependency evidence `35a3df0`; inspected app artifact `d1fa037` · [Dependency review](../dependency-and-asset-review.md) · [ADR 0003](../adr/0003-license-and-service-boundary.md)
 
 **Neither gate is cleared.** The retained [`windows-x64` CI artifact](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221) from `d1fa037` contains the release executable and NSIS installer; its seven-day retention means it may expire, so the local executable SHA-256 is `828f56fa9a87bf060dd396b5a0f94f4de84701b18f16b38c4a1279c7ea5e2f22` and the installer SHA-256 is `e556868290eb81ef422fb069235a3fc4cd7188f91bfdaf3c016d7455b2f550f7`. Without running the executable, case-insensitive `objdump -p` inspection showed seven dynamic UCRT API imports and no VCRUNTIME DLL import; this is consistent with the configured runtime but does not prove every static linker input's license. `bsdtar -tf` could not inspect the NSIS self-extracting installer. A separate [read-only comparison of the solid stream](#inspected-nsis-payload) identified the app, six plugin DLLs, wizard bitmap and uninstaller data in that build. It does not establish notice delivery or identify every linked component. The public reporting form returned 404 and the API did not provide an enabled boolean. This is not legal advice or approval to publish.
 
@@ -37,15 +37,15 @@ These are archive bytes, not reconstructed license texts. Preserve CRLF, whitesp
 - NSIS 3.13 [ZIP](https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip): SHA-256 `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`. The ZIP's SHA-1 and the following plugin ZIP's SHA-256 match [Tauri's download pins](https://github.com/tauri-apps/tauri/blob/e8a798648533627cda58889c09ec970a47e56dc8/crates/tauri-bundler/src/bundle/windows/nsis/mod.rs#L122-L149).
 - nsis_tauri_utils 0.6.1 [ZIP](https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.6.1/nsis_tauri_utils.zip): SHA-256 `83aede92017ac290a7f2bd606b01950cab2c0e88093d5f2dc9d2ae83bd94db96`. Both plugin license files and NSIS `COPYING` match their [plugin](https://github.com/tauri-apps/nsis-tauri-utils/tree/0e7fc3e4bb8abef88a58c2f8a0644c75bf4334ab) and [NSIS](https://github.com/nsis-dev/nsis/blob/a4ba28e60bd9e7c271cd2bfc1558889ce3355653/COPYING) sources after CRLF-to-LF comparison only; the retained files are unmodified.
 
-| Archive member → source-tree copy | SHA-256 of member |
-| --- | --- |
-| SDK [`LICENSE.txt`](../third-party-licenses/windows/Microsoft.Web.WebView2-1.0.3800.47-LICENSE.txt) | `0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55` |
-| SDK [`NOTICE.txt`](../third-party-licenses/windows/Microsoft.Web.WebView2-1.0.3800.47-NOTICE.txt) | `106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90` |
-| [`nsis-3.13/COPYING`](../third-party-licenses/windows/nsis-3.13-COPYING) | `388357c1215ff403c5ebde3a5ecd273e68f8b79a579996775245d1ee65442aba` |
+| Archive member → source-tree copy                                                                             | SHA-256 of member                                                  |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| SDK [`LICENSE.txt`](../third-party-licenses/windows/Microsoft.Web.WebView2-1.0.3800.47-LICENSE.txt)           | `0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55` |
+| SDK [`NOTICE.txt`](../third-party-licenses/windows/Microsoft.Web.WebView2-1.0.3800.47-NOTICE.txt)             | `106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90` |
+| [`nsis-3.13/COPYING`](../third-party-licenses/windows/nsis-3.13-COPYING)                                      | `388357c1215ff403c5ebde3a5ecd273e68f8b79a579996775245d1ee65442aba` |
 | [`nsis-3.13/Docs/Modern UI 2/License.txt`](../third-party-licenses/windows/nsis-3.13-Modern-UI-2-License.txt) | `36608f72902ac188e45eab9bf6f673df72dd76f871f61d0c6d60592dfc15461c` |
-| [`nsis-3.13/Docs/NSISdl/License.txt`](../third-party-licenses/windows/nsis-3.13-NSISdl-License.txt) | `326e587f36ca58e14bd09cca153f9e69f1c5ed701189aa47d2d0627af7e16280` |
-| Plugin [`LICENSE_MIT`](../third-party-licenses/windows/nsis_tauri_utils-0.6.1-LICENSE_MIT) | `29ac80422dbee6104256b5ce1d45950511fc2a17536f230936daf4c6ac05be39` |
-| Plugin [`LICENSE_APACHE-2.0`](../third-party-licenses/windows/nsis_tauri_utils-0.6.1-LICENSE_APACHE-2.0) | `eb3d7b5485466acbd81f2b496f595ab637d2792e268206b27d99e793bdb67549` |
+| [`nsis-3.13/Docs/NSISdl/License.txt`](../third-party-licenses/windows/nsis-3.13-NSISdl-License.txt)           | `326e587f36ca58e14bd09cca153f9e69f1c5ed701189aa47d2d0627af7e16280` |
+| Plugin [`LICENSE_MIT`](../third-party-licenses/windows/nsis_tauri_utils-0.6.1-LICENSE_MIT)                    | `29ac80422dbee6104256b5ce1d45950511fc2a17536f230936daf4c6ac05be39` |
+| Plugin [`LICENSE_APACHE-2.0`](../third-party-licenses/windows/nsis_tauri_utils-0.6.1-LICENSE_APACHE-2.0)      | `eb3d7b5485466acbd81f2b496f595ab637d2792e268206b27d99e793bdb67549` |
 
 ### Inspected NSIS payload
 
@@ -100,6 +100,7 @@ shasum -a 256 <artifact-dir>/src-tauri/target/x86_64-pc-windows-msvc/release/duk
 bsdtar -tf <artifact-dir>/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/Dukkana_0.1.0_x64-setup.exe
 # Error opening archive: Unrecognized archive format
 
+# Historical pre-publication output (before the repo became public on 2026-12-30):
 gh api repos/majedsiefalnasr/dukkana --jq '[.visibility,.permissions.admin]' # ["private",true]
 gh api repos/majedsiefalnasr/dukkana/private-vulnerability-reporting # HTTP 404
 curl -sSL -o /dev/null -w '%{http_code}\n' https://github.com/majedsiefalnasr/dukkana/security/advisories/new # 404

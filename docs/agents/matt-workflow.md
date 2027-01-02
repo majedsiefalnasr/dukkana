@@ -6,10 +6,16 @@ Development follows the skills of Matt Pocock. Each step below says when to use 
 
 1. **`/setup-matt-pocock-skills`** (once; the owner runs it personally): sets the tracker (GitHub Issues), the labels, and where the docs live. The output is in `AGENTS.md` and `docs/agents/`.
 2. **`/grill-with-docs`** before each milestone: the goal is discussed in detail. Output: terms in `GLOSSARY.md` and decisions in `docs/adr/`. The discussion is also recorded in GitHub Issues, as described in `AGENTS.md` under "Milestone and ticket workflow".
-3. **`/to-spec`**, then **`/to-tickets`**: each milestone becomes a spec, and the spec is split into vertical tickets with blocking links.
+3. **`/to-spec`**, then **`/to-tickets`**: publish the canonical spec in the milestone tracking issue, then split it into vertical GitHub issues with blocking links. Use `/research` when facts need verification, not as a mandatory extra stage.
 4. **`/implement`** or **`/implement-spec`** with **`/tdd`** for each ticket: red, then green, then refactor.
 5. **`/code-review`** on each diff, and **`/pr`** for each Pull Request.
 6. **`/retro`** after each milestone, to improve the working environment: rules, checks, and docs, not only code.
+
+## Documentation ownership
+
+- GitHub Issues are canonical for milestone scope, specs, acceptance criteria, tickets, exceptions and closeout. Record temporary discussion drafts there once approved; remove local duplicates only after verifying their unique content is preserved and references are updated.
+- Keep durable knowledge in the repository: roadmap (`docs/PLAN.md`), glossary, ADRs, agent instructions, primary-source research, security/licensing reviews and reproducible measurement evidence. Link to the canonical issue instead of repeating its spec or status.
+- Name documentation by its subject, not a milestone identifier (for example, `desktop-performance-baseline.md`). Milestones may be mentioned in titles, contents and issue references; ADR sequence numbers remain valid.
 
 ## Ticket rules
 
@@ -30,7 +36,7 @@ Development follows the skills of Matt Pocock. Each step below says when to use 
 
 - [ ] Verify the integration PR's final head and required checks, then verify the merge into `develop`.
 - [ ] Close accepted tickets, link the integration PR and any owner-approved exceptions; leave deferred follow-ups open.
-- [ ] Update the project plan and closeout with the actual merge and evidence, distinguishing engineering acceptance from release clearance.
+- [ ] Record closeout in the tracking issue, link the actual merge and retained evidence, and update the project plan with a concise status and open gates. Distinguish engineering acceptance from release clearance.
 - [ ] Run `/retro` and record approved workflow improvements.
 - [ ] Remove merged ticket worktrees and local branches using the cleanup rules in `AGENTS.md`; retain unmerged prototype work until its disposition is agreed.
 

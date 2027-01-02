@@ -1,26 +1,26 @@
 # M0 platform baseline — evidence and remaining checks
 
-Date: 2026-12-30. Scope: [#13](https://github.com/majedsiefalnasr/dukkana/issues/13), under [#7](https://github.com/majedsiefalnasr/dukkana/issues/7). Source decisions: [ADR 0002](adr/0002-ui-stack-react-tauri.md), [ADR 0004](adr/0004-m0-ci-and-measurement.md), [M0 research](research/m0-technical-foundation.md), [PLAN](PLAN.md) and the [measurement contract](measurement-contract.md). This record is evidence, not an assertion that M0 is accepted.
+Date: 2026-12-30. Scope: [#13](https://github.com/majedsiefalnasr/dukkana/issues/13), under [#7](https://github.com/majedsiefalnasr/dukkana/issues/7). Source decisions: [ADR 0002](adr/0002-ui-stack-react-tauri.md), [ADR 0004](adr/0004-desktop-ci-and-measurement.md), [M0 research](research/desktop-foundation-and-licensing.md), [PLAN](PLAN.md) and the [measurement contract](measurement-contract.md). This record is evidence, not an assertion that M0 is accepted.
 
 ## Automated evidence (completed)
 
 The [desktop workflow run 52673016221](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221) succeeded for `d1fa037a570efd9dbbb1de66b07baf666e72c565` (#11), the same source tree as the integration merge `45c2995`. The run included Windows x64 build/smoke, macOS universal build, native smoke on both macOS architectures, and separate native E2E builds for Windows and both macOS architectures. Downloaded measurement reports and checked the job logs. The original artifacts have limited retention; the following is an aggregate record, not a copy of the raw reports or logs.
 
-| Release report artifact | Runner / running binary | OS reported | Spawn to readiness (ms) | Memory at 30 s idle | Callback intervals ≤20 ms / max (ms) / target |
-|---|---|---|---:|---|---|
-| `windows-x64` | Windows Server 2025 hosted x64 / x86_64 | Windows Server 2025 (10.0.26100) | 850.96 | 69,701,632 bytes private working set, 6 processes | 100% / 17.5 / met |
-| `macos-arm64-measurement` | macos-15 / aarch64 | 15.8.3 | 361.46 | Unavailable, 30,006 ms idle | 90.91% / 32 / not met |
-| `macos-x86_64-measurement` | macos-15-intel / x86_64 | 15.8.3 | 975.71 | Unavailable, 30,042 ms idle | 0% / 100 / not met |
+| Release report artifact    | Runner / running binary                 | OS reported                      | Spawn to readiness (ms) | Memory at 30 s idle                               | Callback intervals ≤20 ms / max (ms) / target |
+| -------------------------- | --------------------------------------- | -------------------------------- | ----------------------: | ------------------------------------------------- | --------------------------------------------- |
+| `windows-x64`              | Windows Server 2025 hosted x64 / x86_64 | Windows Server 2025 (10.0.26100) |                  850.96 | 69,701,632 bytes private working set, 6 processes | 100% / 17.5 / met                             |
+| `macos-arm64-measurement`  | macos-15 / aarch64                      | 15.8.3                           |                  361.46 | Unavailable, 30,006 ms idle                       | 90.91% / 32 / not met                         |
+| `macos-x86_64-measurement` | macos-15-intel / x86_64                 | 15.8.3                           |                  975.71 | Unavailable, 30,042 ms idle                       | 0% / 100 / not met                            |
 
 All three reports: version 0.1.0, release profile, one launch, `process_spawn`, first-after-boot and ten-launch average both `not_measured`, idle requirement met, `reduceMotion: true`, visible throughout, zero discarded intervals. Windows idle was 30,000 ms. The measurements describe hosted runner conditions, not the reference shop device or an owner's desktop. Readiness includes synthetic input, not physical input. The motion values are callback intervals, not displayed-frame times; the missed macOS targets warrant inspection, not a conclusion that visible jank occurred. The native reduced preference was true on all runners; these smoke measurements are not normal-motion visual validation.
 
 Native E2E log evidence from the same run (test builds, not shipped binaries):
 
-| Job | Simulated reduced=true (samples / maximum active animations) | Simulated reduced=false | Native preference=true |
-|---|---:|---:|---:|
-| [Windows](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583056) | 28 / 0 | 28 / 2 | 28 / 0 |
-| [macOS Intel](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583073) | 15 / 0 | 15 / 2 | 14 / 0 |
-| [macOS ARM](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583265) | 26 / 0 | 26 / 2 | 26 / 0 |
+| Job                                                                                                 | Simulated reduced=true (samples / maximum active animations) | Simulated reduced=false | Native preference=true |
+| --------------------------------------------------------------------------------------------------- | -----------------------------------------------------------: | ----------------------: | ---------------------: |
+| [Windows](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583056)     |                                                       28 / 0 |                  28 / 2 |                 28 / 0 |
+| [macOS Intel](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583073) |                                                       15 / 0 |                  15 / 2 |                 14 / 0 |
+| [macOS ARM](https://github.com/majedsiefalnasr/dukkana/actions/runs/52673016221/job/163008583265)   |                                                       26 / 0 |                  26 / 2 |                 26 / 0 |
 
 All three logs report passing native locale, mirroring, persistence, corrupt store and digits checks, and native motion preference checks. All report passing simulated offline shell and restart with native external CONNECT rejected by a loopback proxy. This is useful WebKit/WebView2 runtime evidence, but no physical network disconnection, actual OS preference toggle or by-eye observation was recorded. The native preference observed in CI was reduced=true only. No screenshots, proxy simulation or DOM samples substitute for an owner's visual review.
 
@@ -38,16 +38,16 @@ For the alpha validation gate, run `node scripts/run-measure.mjs <bundle executa
 
 Parallels CLI exists locally. The initial read-only inventory failed to initialize in unattended mode (exit 7). After the owner reported Windows available, `prlctl list -a` succeeded: VM `Windows 11` was already running. The name is not verification of guest OS release, architecture or actual app execution. On the 2026-12-30 resume check, read-only `prlctl list -a` reported UUID `{c63e727a-ce01-4bde-b6ff-010ad58ddb84}` (`Windows 11`) as `paused`; the earlier running state recorded above is historical. No VM was started or stopped and no initialization/security/network/preferences were changed. An Apple Silicon Windows ARM guest may support a visual review, but even if it runs the x64 app by emulation, it is not x64 performance evidence.
 
-| Check | Status / next evidence |
-|---|---|
-| macOS WebKit shell and motion by eye | Not performed; owner to inspect built release, Arabic RTL and English LTR, navigation and transition in normal/reduced motion. |
-| Windows WebView2 shell and motion by eye in Parallels | Not performed; owner to provide available interactive guest and inspect equivalent shell and transition. |
-| Native offline and OS reduced-motion behavior on both platforms | Native E2E simulations and observed preference are recorded above; actual disconnect/reconnect, preference changes and visible behavior still need owner-authorized interactive checks. |
-| Windows 10 22H2 minimum OS runtime | Unavailable; no suitable verified device. Windows CI build 26100 is not Windows 10 22H2. |
-| macOS 13.3 minimum OS runtime | Unavailable; local 27.3 and CI 15.8.3 do not exercise it. |
-| Local Mac startup, including ten consecutive launches and first after boot | Blocked by hidden WebView; retry as described above. |
-| Local Mac memory | Unavailable; reliable helper attribution unresolved. |
-| Core i3 x64 Shop Computer (4–8 GB RAM) | Not tested; require real x64 reference hardware before M3/M4, per ADR 0002/0004. Neither this Mac nor a Windows ARM VM qualifies. |
+| Check                                                                      | Status / next evidence                                                                                                                                                                  |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS WebKit shell and motion by eye                                       | Not performed; owner to inspect built release, Arabic RTL and English LTR, navigation and transition in normal/reduced motion.                                                          |
+| Windows WebView2 shell and motion by eye in Parallels                      | Not performed; owner to provide available interactive guest and inspect equivalent shell and transition.                                                                                |
+| Native offline and OS reduced-motion behavior on both platforms            | Native E2E simulations and observed preference are recorded above; actual disconnect/reconnect, preference changes and visible behavior still need owner-authorized interactive checks. |
+| Windows 10 22H2 minimum OS runtime                                         | Unavailable; no suitable verified device. Windows CI build 26100 is not Windows 10 22H2.                                                                                                |
+| macOS 13.3 minimum OS runtime                                              | Unavailable; local 27.3 and CI 15.8.3 do not exercise it.                                                                                                                               |
+| Local Mac startup, including ten consecutive launches and first after boot | Blocked by hidden WebView; retry as described above.                                                                                                                                    |
+| Local Mac memory                                                           | Unavailable; reliable helper attribution unresolved.                                                                                                                                    |
+| Core i3 x64 Shop Computer (4–8 GB RAM)                                     | Not tested; require real x64 reference hardware before M3/M4, per ADR 0002/0004. Neither this Mac nor a Windows ARM VM qualifies.                                                       |
 
 The startup (<2 s), motion and provisional memory targets are not CI gates or transferable between these platforms. Windows private working set and macOS physical footprint differ; do not compare their numbers. The default WebView2 bootstrapper's offline-installation decision remains separate from offline shell runtime.
 
